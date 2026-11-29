@@ -361,6 +361,6 @@ module hip_transform_ctrl #
         .scaling_factor(scaling_factor)
     );
 
-    
+
 
 endmodule

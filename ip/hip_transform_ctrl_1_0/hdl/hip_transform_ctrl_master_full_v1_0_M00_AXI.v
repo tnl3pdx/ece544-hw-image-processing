@@ -27,10 +27,30 @@
 		// Width of User Read Data Bus
 		parameter integer C_M_AXI_RUSER_WIDTH	= 0,
 		// Width of User Response Bus
-		parameter integer C_M_AXI_BUSER_WIDTH	= 0
+		parameter integer C_M_AXI_BUSER_WIDTH	= 0,
+
+		// C_TRANSACTIONS_NUM is the width of the index counter for 
+		// number of write or read transaction.
+		localparam integer C_TRANSACTIONS_NUM = clogb2(C_M_AXI_BURST_LEN-1)
 	)
 	(
 		// Users to add ports here
+	
+		// Write Interface
+		input wire start_w,
+		input wire [C_M_AXI_DATA_WIDTH-1:0] w_data_bus,
+		input wire [C_TRANSACTIONS_NUM:0] w_count_bus,
+		input wire [C_M_AXI_DATA_WIDTH-1:0] w_offset_bus,
+		output wire w_slv_ready, // Asserted when slave is ready to receive write
+		output wire w_done,  // Asserted when write burst has completed
+
+		// Read Interface
+		input wire start_r, 
+		output wire [C_M_AXI_DATA_WIDTH-1:0] r_data_bus,
+		input wire [C_TRANSACTIONS_NUM:0] r_count_bus,
+		input wire [C_M_AXI_DATA_WIDTH-1:0] r_offset_bus,
+		output wire r_slv_valid, // Asserted when slave's RDATA is ready to be read
+		output wire r_done,  // Asserted when read burst has completed
 
 		// User ports ends
 		// Do not modify the ports beyond this line
@@ -168,30 +188,20 @@
 	    end                                                           
 	  endfunction                                                     
 
-	// C_TRANSACTIONS_NUM is the width of the index counter for 
-	// number of write or read transaction.
-	 localparam integer C_TRANSACTIONS_NUM = clogb2(C_M_AXI_BURST_LEN-1);
-
 	// Example State machine to initialize counter, initialize write transactions, 
 	// initialize read transactions and comparison of read data with the 
 	// written data words.
 	localparam [1:0] 
     IDLE = 2'b00, // This state initiates AXI4Lite transaction 
-		INIT_WRITE   = 2'b01, // This state initializes write transaction,
-		INIT_READ = 2'b10, // This state initializes read transaction
 
-	        WADDR = 2'b10, // This state initializes write address transaction 
-	                       // once write address is done, the state machine  
-	                       // changes state to WDATA 
-	        WDATA = 2'b11, // This state initializes write data transactions 
-	                       // once the written data are done, the state machine 
-	                       // changes state to WADDR 
-	        RADDR = 2'b10, // This state initializes read address transaction 
-	                       // once read address is done, the state machine  
-	                       // changes state to RDATA 
-	        RDATA = 2'b11; // This state initializes read data transactions 
-	                       // once the data are read, the state machine 
-	                       // changes state to RADDR 
+    WADDR = 2'b10, // This state initializes write address transaction 
+                    // once write address is done
+    WDATA = 2'b11, // This state initializes write data transactions 
+                    // once the written data are done
+    RADDR = 2'b10, // This state initializes read address transaction 
+                    // once read address is done
+    RDATA = 2'b11; // This state initializes read data transactions 
+                    // once the data are read
 
 	//reg [1:0] w_flow_state;
 	//reg [1:0] r_flow_state;
@@ -219,20 +229,6 @@
 	wire  	read_resp_error;
 
 	// User Signals
-	wire [C_M_AXI_DATA_WIDTH-1:0] w_data_bus;
-  wire [C_TRANSACTIONS_NUM:0] w_count_bus;
-	wire [C_M_AXI_DATA_WIDTH-1:0] w_offset;
-	wire w_slv_ready; // Asserted when slave is ready to receive write
-	wire w_done;  // Asserted when write burst has completed
-
-	wire [C_M_AXI_DATA_WIDTH-1:0] r_data_bus;
-  wire [C_TRANSACTIONS_NUM:0] r_count_bus;
-	wire [C_M_AXI_DATA_WIDTH-1:0] r_offset;
-	wire r_slv_valid; // Asserted when slave's RDATA is ready to be read
-	wire r_done;  // Asserted when read burst has completed
-
-	wire start_w;
-	wire start_r; 
 
   reg [C_TRANSACTIONS_NUM:0] w_counter_target;
   reg [C_TRANSACTIONS_NUM:0] r_counter_target;
@@ -337,7 +333,7 @@
                   axi_awvalid <= 1;                                             
                   axi_bready <= 0;                        
                   axi_wlast <= 0;                        
-                  axi_awaddr <= w_offset;
+                  axi_awaddr <= w_offset_bus;
                   write_index <= 0;
                   state_write <= WADDR;
                   w_pending <= 1'b0;                     
@@ -422,7 +418,7 @@
 	               begin                         
 	                 axi_arvalid <= 1;                         
 	                 state_read <= RADDR; 
-                   axi_araddr <= r_offset;
+                   axi_araddr <= r_offset_bus;
                    r_pending <= 1'b0;                            
 	               end                         
 	             else                          
@@ -479,82 +475,6 @@
   //Flag any read response errors                                                  
 	 assign read_resp_error = axi_rready & M_AXI_RVALID & M_AXI_RRESP[1];
 	
-  /*
-	// Write/Read State Machines and Control Signaling
-	always @(posedge M_AXI_ACLK)  begin
-		if (M_AXI_ARESETN == 1'b0)  begin
-			w_flow_state <= IDLE;
-      w_counter_target <= 'b0;
-		end else begin 
-			case (w_flow_state)
-				IDLE:
-					// Go into INIT_WRITE when start_w asserted
-          // Latch counter target for number of bursts
-					if (start_w == 1'b1) begin
-						w_flow_state <= INIT_WRITE;
-            w_counter_target <= w_count_bus;
-					end
-				INIT_WRITE:
-					// Go back into IDLE when writes are done
-					if (writes_done == 1'b1) begin
-						w_flow_state <= IDLE;
-					end
-				default: begin
-					w_flow_state <= IDLE;
-          w_counter_target <= 'b0;
-        end
-			endcase
-		end
-	end
-
-	always @(posedge M_AXI_ACLK)  begin
-		if (M_AXI_ARESETN == 1'b0)  begin
-			r_flow_state <= IDLE;
-      r_counter_target <= 'b0;
-		end else begin 
-			case (r_flow_state)
-				IDLE:
-					// Go into INIT_READ when start_r asserted
-					if (start_r == 1'b1) begin
-						r_flow_state <= INIT_READ;
-            r_counter_target <= r_count_bus;
-					end
-				INIT_READ:
-					// Go back into IDLE when reads are done
-					if (reads_done == 1'b1) begin
-						r_flow_state <= IDLE;
-					end
-				default: begin
-					r_flow_state <= IDLE;
-          r_counter_target <= 'b0;
-        end
-			endcase
-		end
-	end
-*/
-	//--------------------------------
-	//Example design throttling
-	//--------------------------------
-
-	// For maximum port throughput, this user example code will try to allow
-	// each channel to run as independently and as quickly as possible.
-
-	// However, there are times when the flow of data needs to be throtted by
-	// the user application. This example application requires that data is
-	// not read before it is written and that the write channels do not
-	// advance beyond an arbitrary threshold (say to prevent an 
-	// overrun of the current read address by the write address).
-
-	// From AXI4 Specification, 13.13.1: "If a master requires ordering between 
-	// read and write transactions, it must ensure that a response is received 
-	// for the previous transaction before issuing the next transaction."
-
-	// This example accomplishes this user application throttling through:
-	// -Reads wait for writes to fully complete
-	// -Address writes wait when not read + issued transaction counts pass 
-	// a parameterized threshold
-	// -Writes wait when a not read + active data burst count pass 
-	// a parameterized threshold
                                                                                                                                                                                                          
 	 // Check for last write completion.                                                                        
 	                                                                                                            
