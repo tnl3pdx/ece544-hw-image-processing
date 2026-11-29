@@ -1,5 +1,5 @@
 `timescale 1 ns / 1 ps
-`define HIP_AXI_M dut.hip_transform_ctrl_0.inst.hip_transform_ctrl_master_full_v1_0_M00_AXI_inst
+`define HIP_TOP dut.hip_transform_ctrl_0.inst
 
 import hip_axi_bd_axi_vip_0_0_pkg::*;
 
@@ -40,20 +40,20 @@ module tb_top();
     w_value = wdata_array[counter];
 
     @(posedge clk)
-    force `HIP_AXI_M.w_count_bus = static_beats;
-    force `HIP_AXI_M.w_offset = static_offset;
-    force `HIP_AXI_M.w_data_bus = w_value;
-    force `HIP_AXI_M.start_w = 1'b0;
+    force `HIP_TOP.w_count_bus = static_beats;
+    force `HIP_TOP.w_offset_bus = static_offset;
+    force `HIP_TOP.w_data_bus = w_value;
+    force `HIP_TOP.start_w = 1'b0;
 
     @(posedge clk);
-    force `HIP_AXI_M.start_w = 1'b1;
+    force `HIP_TOP.start_w = 1'b1;
 
     @(posedge clk);
-    force `HIP_AXI_M.start_w = 1'b0;
+    force `HIP_TOP.start_w = 1'b0;
 
-    while (`HIP_AXI_M.w_done !== 1'b1) begin
+    while (`HIP_TOP.w_done !== 1'b1) begin
         @(posedge clk);
-        if (`HIP_AXI_M.w_slv_ready == 1'b1) begin
+        if (`HIP_TOP.w_slv_ready == 1'b1) begin
           counter++;
           w_value = wdata_array[counter];
         end
@@ -71,20 +71,20 @@ module tb_top();
     static_offset = offset;
 
     @(posedge clk);
-    force `HIP_AXI_M.r_count_bus = static_beats;
-    force `HIP_AXI_M.r_offset = static_offset;
-    force `HIP_AXI_M.start_r = 1'b0;
+    force `HIP_TOP.r_count_bus = static_beats;
+    force `HIP_TOP.r_offset_bus = static_offset;
+    force `HIP_TOP.start_r = 1'b0;
 
     @(posedge clk);
-    force `HIP_AXI_M.start_r = 1'b1;
+    force `HIP_TOP.start_r = 1'b1;
 
     @(posedge clk);
-    force `HIP_AXI_M.start_r = 1'b0;
+    force `HIP_TOP.start_r = 1'b0;
 
-    while (`HIP_AXI_M.r_done !== 1'b1) begin
+    while (`HIP_TOP.r_done !== 1'b1) begin
         @(posedge clk);
-        if (`HIP_AXI_M.r_slv_valid == 1'b1) begin
-          rdata_array[counter++] = `HIP_AXI_M.r_data_bus;
+        if (`HIP_TOP.r_slv_valid == 1'b1) begin
+          rdata_array[counter++] = `HIP_TOP.r_data_bus;
         end
     end
   endtask
@@ -186,7 +186,7 @@ module tb_top();
     rst = 1;
     repeat (5) @(posedge clk);
     rst = 0;
-    wait (`HIP_AXI_M.M_AXI_ARESETN == 1'b1);
+    wait (`HIP_TOP.axi_aresetn == 1'b1);
     @(posedge clk);
 
     tc_write_seq(0, 32'h0000_0000);
@@ -198,7 +198,7 @@ module tb_top();
     tc_wr_seq(255, 32'h0000_0000);
 
 
-    wait(`HIP_AXI_M.M_AXI_WREADY == 1'b1);
+    wait(`HIP_TOP.m00_axi_wready == 1'b1);
 
     $display("Finished Tests\n");
     
