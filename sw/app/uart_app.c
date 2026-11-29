@@ -13,7 +13,7 @@
  *    UART RX  -> [vRxTask] parser -+-- COMMAND -> xCmdQueue  -> [vCmdTask]
  *                                  +-- DATA    -> xDataQueue -> [vDataTask]
  *    [vCmdTask]  updates settings, writes HIP registers, queues RESPONSE
- *    [vDataTask] runs the chunk through the pipeline, queues DATA reply
+ *    [vDataTask] stores the chunk, reads the result back, queues DATA reply
  *    all replies -> xTxQueue -> [vTxTask] -> UART TX (the only UART writer)
  *
  *  FRAME FORMAT (both directions)
@@ -30,21 +30,31 @@
  *
  *  RESPONSE payload = [OPCODE][STATUS]
  *    STATUS 0x00 OK, 0x01 BAD_LENGTH, 0x02 UNKNOWN_OPCODE, 0x03 BAD_ARG,
- *           0x04 HW_ERROR (DMA timed out or failed)
+ *           0x04 HW_ERROR (DMA timed out or failed, or done signal not wired)
  *    OPCODE 0x20 is used only for a failed DATA chunk.
  *
  *  DATA payload = raw pixel bytes. The DATA reply has the same length.
  *
+ *  DATA PATH (HIP_DMA_ENABLE = 1)
+ *  ------------------------------
+ *    hip_store_chunk()   MicroBlaze -> FSL -> DMA S2MM -> DDR (source offset)
+ *    hip_read_result()   DDR (destination offset) -> DMA MM2S -> FSL -> MicroBlaze
+ *    hip_process_chunk() point-operation path: store, then read back at the
+ *                        same offset. The convolution job uses separate source
+ *                        and destination offsets (SRC_ADDR / DST_ADDR).
+ *
  *  BUILD-TIME SWITCHES (edit these, then Clean + Build)
  *  ----------------------------------------------------
  *    HIP_PRESENT       0: settings are stored but not written to hardware.
- *                      1: settings are written to HIP registers at 0x80020000.
+ *                      1: settings are written to HIP registers.
  *    HIP_DMA_ENABLE    0: DATA chunks pass through unchanged (no DMA used).
- *                      1: DATA chunks go MicroBlaze -> FSL -> DMA -> DDR ->
- *                         DMA -> FSL -> MicroBlaze. Needs the axidma driver
- *                         in the freertos BSP.
+ *                      1: DATA chunks go through the DMA loop. Needs the
+ *                         axidma driver in the freertos BSP.
+ *    HIP_DONE_IRQ      0: the HIP done interrupt is not in the IP yet. Jobs
+ *                         that wait for done return HW_ERROR.
+ *                      1: the done interrupt is connected. Set XPAR names and
+ *                         hip_done_isr() to match the packaged IP first.
  *    UART_BOOT_BANNER  1: sends "ECE544 uart_app ready" once at startup.
- *                      Lets you confirm UART transmit without any script.
  *
  *  UART ACCESS
  *  -----------
@@ -69,6 +79,7 @@
 
 #define HIP_PRESENT             0
 #define HIP_DMA_ENABLE          1
+#define HIP_DONE_IRQ            0
 #define UART_BOOT_BANNER        1
 
 /* -------------------------------------------------------------------------- */
@@ -99,7 +110,8 @@
 
 #define UART_BASEADDR           XPAR_AXI_UARTLITE_0_BASEADDR
 
-/* HIP control registers on the AXI-Lite -> Wishbone aperture (region 2). */
+/* HIP control registers on the AXI-Lite bus (base from Vivado's XPAR define
+ * once the packaged IP is in the block design; see the setup notes). */
 #define HIP_WB_BASEADDR         0x80020000U
 #define HIP_REG_CTRL            (HIP_WB_BASEADDR + 0x00U)
 #define HIP_REG_THRESHOLD       (HIP_WB_BASEADDR + 0x04U)
@@ -108,9 +120,16 @@
 #define HIP_CTRL_ALGO_MASK      (0x7u << HIP_CTRL_ALGO_SHIFT)
 
 /* DMA and FSL settings (used only when HIP_DMA_ENABLE is 1). */
-#define HIP_DDR_ADDR            0x80000000U   /* DDR address as seen by the DMA */
+#define HIP_DDR_ADDR            0x80000000U   /* DDR base as seen by the DMA */
 #define HIP_FSL_ID              0
 #define DMA_TIMEOUT_LOOPS       1000000UL
+#define HIP_DONE_TIMEOUT_MS     2000u
+
+/* DDR offsets (bytes from HIP_DDR_ADDR). The point-operation path reads back
+ * where it stored, so both are 0 here. The convolution job will pass SRC_ADDR
+ * and DST_ADDR from the register map instead. */
+#define HIP_SRC_OFFSET          0x00000000U
+#define HIP_DST_OFFSET          0x00000000U
 
 /* -------------------------------------------------------------------------- */
 /*  Protocol constants                                                        */
@@ -209,6 +228,10 @@ static QueueHandle_t     xDataQueue;
 static QueueHandle_t     xTxQueue;
 static SemaphoreHandle_t xSettingsMutex;
 static SemaphoreHandle_t xHwMutex;
+
+#if HIP_DONE_IRQ
+static SemaphoreHandle_t xHipDoneSem;   /* given by the HIP done ISR */
+#endif
 
 #if HIP_DMA_ENABLE
 static XAxiDma           xDma;
@@ -314,32 +337,31 @@ static int hip_dma_wait(int direction)
 }
 
 /*
- * Run one chunk through the HIP using the DMA loop:
+ * STORE: write len bytes of 'data' into DDR at HIP_DDR_ADDR + src_offset.
  *   1. arm S2MM (DMA writes what comes out of the HIP into DDR)
  *   2. push the chunk into the HIP as 32-bit words over FSL, TLAST on the last
  *   3. wait for S2MM to finish
- *   4. arm MM2S (DMA reads the processed data back out of DDR)
- *   5. read the words back over FSL and unpack them into the chunk
- * The chunk is processed in place. Caller must hold xHwMutex.
- * len must be a multiple of 4 and non-zero (checked by the caller).
- * Bytes are packed big-endian within each word; pack and unpack are symmetric,
- * so a passthrough returns the original bytes exactly.
+ * len must be a non-zero multiple of 4 (checked here). Bytes are packed
+ * big-endian within each word.
+ * Caller must hold xHwMutex.
  */
-static int hip_process_chunk(uint8_t *data, uint16_t len)
+static int hip_store_chunk(uint32_t src_offset, const uint8_t *data, uint16_t len)
 {
     uint32_t nbytes = (uint32_t)len;
     uint32_t nwords = nbytes / 4u;
     uint32_t i;
     uint32_t w;
-    int      status;
 
-    status = XAxiDma_SimpleTransfer(&xDma, (UINTPTR)HIP_DDR_ADDR,
-                                    nbytes, XAXIDMA_DEVICE_TO_DMA);
-    if (status != XST_SUCCESS) {
-        return status;
+    if (len == 0u || (len & 3u) != 0u) {
+        return XST_FAILURE;
     }
 
-    for (i = 0; i < nwords; i++) {
+    if (XAxiDma_SimpleTransfer(&xDma, (UINTPTR)(HIP_DDR_ADDR + src_offset),
+                               nbytes, XAXIDMA_DEVICE_TO_DMA) != XST_SUCCESS) {
+        return XST_FAILURE;
+    }
+
+    for (i = 0u; i < nwords; i++) {
         w = ((uint32_t)data[4u * i]      << 24) |
             ((uint32_t)data[4u * i + 1u] << 16) |
             ((uint32_t)data[4u * i + 2u] << 8)  |
@@ -352,30 +374,86 @@ static int hip_process_chunk(uint8_t *data, uint16_t len)
         }
     }
 
-    if (hip_dma_wait(XAXIDMA_DEVICE_TO_DMA) != XST_SUCCESS) {
-        return XST_FAILURE;
-    }
-
-    status = XAxiDma_SimpleTransfer(&xDma, (UINTPTR)HIP_DDR_ADDR,
-                                    nbytes, XAXIDMA_DMA_TO_DEVICE);
-    if (status != XST_SUCCESS) {
-        return status;
-    }
-
-    for (i = 0; i < nwords; i++) {
-        getfsl(w, HIP_FSL_ID);
-        data[4u * i]      = (uint8_t)(w >> 24);
-        data[4u * i + 1u] = (uint8_t)(w >> 16);
-        data[4u * i + 2u] = (uint8_t)(w >> 8);
-        data[4u * i + 3u] = (uint8_t)(w);
-    }
-
-    if (hip_dma_wait(XAXIDMA_DMA_TO_DEVICE) != XST_SUCCESS) {
-        return XST_FAILURE;
-    }
-
-    return XST_SUCCESS;
+    return hip_dma_wait(XAXIDMA_DEVICE_TO_DMA);
 }
+
+/*
+ * READ: read len bytes from DDR at HIP_DDR_ADDR + dst_offset into 'out'.
+ *   wait_done = 0: read immediately (point operations).
+ *   wait_done = 1: wait for the HIP done signal first (convolution jobs).
+ *                  Returns HW_ERROR (XST_FAILURE) if HIP_DONE_IRQ is 0.
+ *   1. arm MM2S (DMA reads the processed data back out of DDR)
+ *   2. read the words back over FSL and unpack them into 'out'
+ *   3. wait for MM2S to finish
+ * Caller must hold xHwMutex.
+ */
+static int hip_read_result(uint32_t dst_offset, uint8_t *out, uint16_t len, int wait_done)
+{
+    uint32_t nbytes = (uint32_t)len;
+    uint32_t nwords = nbytes / 4u;
+    uint32_t i;
+    uint32_t w;
+
+    if (len == 0u || (len & 3u) != 0u) {
+        return XST_FAILURE;
+    }
+
+    if (wait_done) {
+#if HIP_DONE_IRQ
+        if (xSemaphoreTake(xHipDoneSem, pdMS_TO_TICKS(HIP_DONE_TIMEOUT_MS)) != pdTRUE) {
+            return XST_FAILURE;
+        }
+#else
+        return XST_FAILURE;   /* the convolution job needs the HIP done interrupt */
+#endif
+    }
+
+    if (XAxiDma_SimpleTransfer(&xDma, (UINTPTR)(HIP_DDR_ADDR + dst_offset),
+                               nbytes, XAXIDMA_DMA_TO_DEVICE) != XST_SUCCESS) {
+        return XST_FAILURE;
+    }
+
+    for (i = 0u; i < nwords; i++) {
+        getfsl(w, HIP_FSL_ID);
+        out[4u * i]      = (uint8_t)(w >> 24);
+        out[4u * i + 1u] = (uint8_t)(w >> 16);
+        out[4u * i + 2u] = (uint8_t)(w >> 8);
+        out[4u * i + 3u] = (uint8_t)(w);
+    }
+
+    return hip_dma_wait(XAXIDMA_DMA_TO_DEVICE);
+}
+
+/*
+ * Point-operation path: store the chunk, then read it back at the same offset.
+ * The chunk is processed in place. Caller must hold xHwMutex.
+ */
+static int hip_process_chunk(uint8_t *data, uint16_t len)
+{
+    int rc;
+
+    rc = hip_store_chunk(HIP_SRC_OFFSET, data, len);
+    if (rc != XST_SUCCESS) {
+        return rc;
+    }
+    return hip_read_result(HIP_DST_OFFSET, data, len, 0);
+}
+
+#if HIP_DONE_IRQ
+/*
+ * Done interrupt from the HIP transform controller. The interrupt source and
+ * acknowledge register come from the packaged IP's xparameters.h names.
+ */
+static void hip_done_isr(void *ref)
+{
+    BaseType_t woken = pdFALSE;
+
+    (void)ref;
+    /* TODO: clear the HIP interrupt status here, using the generated XPAR names. */
+    xSemaphoreGiveFromISR(xHipDoneSem, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+#endif
 
 #else
 
@@ -727,6 +805,13 @@ int main(void)
     configASSERT(xTxQueue);
     configASSERT(xSettingsMutex);
     configASSERT(xHwMutex);
+
+#if HIP_DONE_IRQ
+    xHipDoneSem = xSemaphoreCreateBinary();
+    configASSERT(xHipDoneSem);
+    /* Connect hip_done_isr to the interrupt controller here, once the
+     * packaged IP's interrupt ID is known from xparameters.h. */
+#endif
 
     /* Push the default settings to the HIP (no-op while HIP_PRESENT is 0). */
     hip_apply_current_settings();
