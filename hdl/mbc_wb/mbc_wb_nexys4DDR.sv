@@ -219,11 +219,11 @@ module mbc_wb_nexys4DDR (
   // ------------------------------------------------------------
   // Instantiate the interface to all WB peripherals
   // ------------------------------------------------------------
-
-  wb_subsystem u_wb_subsystem (
-      // clock and reset for the wishbone bus peripherals
-      .i_clk  (sysclk),
-      .i_reset(wb_reset),
+  /*
+    wb_subsystem u_wb_subsystem (
+    	// clock and reset for the wishbone bus peripherals
+    	.i_clk(sysclk),
+    	.i_reset(wb_reset),
 
       // clock and reset for vga controller
       .i_clk_vga  (vgaclk),
@@ -255,17 +255,18 @@ module mbc_wb_nexys4DDR (
       .DP(dp_raw),
       .Digits_Bits(seg_raw),
 
-      // VGA controller outputs
-      .VGA_R(VGA_R),
-      .VGA_G(VGA_G),
-      .VGA_B(VGA_B),
-      .VGA_HS(VGA_HS),
-      .VGA_VS(VGA_VS),
-      .VGA_VDE(),  // used w/ VGA-HDMI bridge
+		// VGA controller outputs
+		.VGA_R(VGA_R),
+		.VGA_G(VGA_G),
+		.VGA_B(VGA_B),
+		.VGA_HS(VGA_HS),
+		.VGA_VS(VGA_VS),
+		.VGA_VDE(),	// used w/ VGA-HDMI bridge
 
-      // debug outputs
-      .wb_debug()  // normally unconnected
-  );
+    	// debug outputs
+    	.wb_debug()		// normally unconnected
+   );
+   */
 
 endmodule : mbc_wb_nexys4DDR
 
