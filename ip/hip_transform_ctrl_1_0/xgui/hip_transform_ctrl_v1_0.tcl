@@ -10,6 +10,33 @@ proc init_gui { IPINST } {
 
 }
 
+proc update_PARAM_VALUE.COLORS { PARAM_VALUE.COLORS } {
+	# Procedure called to update COLORS when any of the dependent parameters in the arguments change
+}
+
+proc validate_PARAM_VALUE.COLORS { PARAM_VALUE.COLORS } {
+	# Procedure called to validate COLORS
+	return true
+}
+
+proc update_PARAM_VALUE.COLOR_BITS { PARAM_VALUE.COLOR_BITS } {
+	# Procedure called to update COLOR_BITS when any of the dependent parameters in the arguments change
+}
+
+proc validate_PARAM_VALUE.COLOR_BITS { PARAM_VALUE.COLOR_BITS } {
+	# Procedure called to validate COLOR_BITS
+	return true
+}
+
+proc update_PARAM_VALUE.KERNEL_SIZE { PARAM_VALUE.KERNEL_SIZE } {
+	# Procedure called to update KERNEL_SIZE when any of the dependent parameters in the arguments change
+}
+
+proc validate_PARAM_VALUE.KERNEL_SIZE { PARAM_VALUE.KERNEL_SIZE } {
+	# Procedure called to validate KERNEL_SIZE
+	return true
+}
+
 proc update_PARAM_VALUE.MAX_IMAGE_HEIGHT { PARAM_VALUE.MAX_IMAGE_HEIGHT } {
 	# Procedure called to update MAX_IMAGE_HEIGHT when any of the dependent parameters in the arguments change
 }
@@ -25,6 +52,15 @@ proc update_PARAM_VALUE.MAX_IMAGE_WIDTH { PARAM_VALUE.MAX_IMAGE_WIDTH } {
 
 proc validate_PARAM_VALUE.MAX_IMAGE_WIDTH { PARAM_VALUE.MAX_IMAGE_WIDTH } {
 	# Procedure called to validate MAX_IMAGE_WIDTH
+	return true
+}
+
+proc update_PARAM_VALUE.SCALING_BITS { PARAM_VALUE.SCALING_BITS } {
+	# Procedure called to update SCALING_BITS when any of the dependent parameters in the arguments change
+}
+
+proc validate_PARAM_VALUE.SCALING_BITS { PARAM_VALUE.SCALING_BITS } {
+	# Procedure called to validate SCALING_BITS
 	return true
 }
 
@@ -223,5 +259,25 @@ proc update_MODELPARAM_VALUE.MAX_IMAGE_WIDTH { MODELPARAM_VALUE.MAX_IMAGE_WIDTH 
 proc update_MODELPARAM_VALUE.MAX_IMAGE_HEIGHT { MODELPARAM_VALUE.MAX_IMAGE_HEIGHT PARAM_VALUE.MAX_IMAGE_HEIGHT } {
 	# Procedure called to set VHDL generic/Verilog parameter value(s) based on TCL parameter value
 	set_property value [get_property value ${PARAM_VALUE.MAX_IMAGE_HEIGHT}] ${MODELPARAM_VALUE.MAX_IMAGE_HEIGHT}
+}
+
+proc update_MODELPARAM_VALUE.COLOR_BITS { MODELPARAM_VALUE.COLOR_BITS PARAM_VALUE.COLOR_BITS } {
+	# Procedure called to set VHDL generic/Verilog parameter value(s) based on TCL parameter value
+	set_property value [get_property value ${PARAM_VALUE.COLOR_BITS}] ${MODELPARAM_VALUE.COLOR_BITS}
+}
+
+proc update_MODELPARAM_VALUE.COLORS { MODELPARAM_VALUE.COLORS PARAM_VALUE.COLORS } {
+	# Procedure called to set VHDL generic/Verilog parameter value(s) based on TCL parameter value
+	set_property value [get_property value ${PARAM_VALUE.COLORS}] ${MODELPARAM_VALUE.COLORS}
+}
+
+proc update_MODELPARAM_VALUE.SCALING_BITS { MODELPARAM_VALUE.SCALING_BITS PARAM_VALUE.SCALING_BITS } {
+	# Procedure called to set VHDL generic/Verilog parameter value(s) based on TCL parameter value
+	set_property value [get_property value ${PARAM_VALUE.SCALING_BITS}] ${MODELPARAM_VALUE.SCALING_BITS}
+}
+
+proc update_MODELPARAM_VALUE.KERNEL_SIZE { MODELPARAM_VALUE.KERNEL_SIZE PARAM_VALUE.KERNEL_SIZE } {
+	# Procedure called to set VHDL generic/Verilog parameter value(s) based on TCL parameter value
+	set_property value [get_property value ${PARAM_VALUE.KERNEL_SIZE}] ${MODELPARAM_VALUE.KERNEL_SIZE}
 }
 
