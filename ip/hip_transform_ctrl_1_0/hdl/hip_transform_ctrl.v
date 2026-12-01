@@ -1,4 +1,3 @@
-
 `timescale 1 ns / 1 ps
 
 	module hip_transform_ctrl #
@@ -30,6 +29,24 @@
 	)
 	(
 		// Users to add ports here
+		// HIP core interface (connects to the AXI slave user logic)
+		input wire  core_busy,
+		input wire  core_done,
+		input wire  core_error,
+		output wire start_pulse,
+		output wire soft_reset,
+		output wire [2:0] algorithm,
+		output wire [2:0] mode,
+		output wire [7:0] threshold,
+		output wire [23:0] rgb,
+		output wire [31:0] img_width,
+		output wire [31:0] img_height,
+		output wire [3:0] kernel_size,
+		output wire [2:0] kernel_scale,
+		output wire [31:0] src_addr,
+		output wire [31:0] dst_addr,
+		output wire [8*25-1:0] kernel_flat,
+
 
 		// User ports ends
 		// Do not modify the ports beyond this line
@@ -104,6 +121,35 @@
 		input wire  m00_axi_rvalid,
 		output wire  m00_axi_rready
 	);
+	// User Signals
+
+	function integer clogb2 (input integer bit_depth);              
+	begin                                                           
+	for(clogb2=0; bit_depth>0; clogb2=clogb2+1)                   
+		bit_depth = bit_depth >> 1;                                 
+	end                                                           
+	endfunction     
+
+	// C_TRANSACTIONS_NUM is the width of the index counter for 
+	// number of write or read transaction.
+	localparam integer C_TRANSACTIONS_NUM = clogb2(C_M00_AXI_BURST_LEN-1);
+
+	// Write Interface
+	wire start_w;
+	wire [C_M00_AXI_DATA_WIDTH-1:0] w_data_bus;
+	wire [C_TRANSACTIONS_NUM:0] w_count_bus;
+	wire [C_M00_AXI_DATA_WIDTH-1:0] w_offset_bus;
+	wire w_slv_ready; // Asserted when slave is ready to receive write
+	wire w_done;  // Asserted when write burst has completed
+
+	// Read Interface
+	wire start_r; 
+	wire [C_M00_AXI_DATA_WIDTH-1:0] r_data_bus;
+	wire [C_TRANSACTIONS_NUM:0] r_count_bus;
+	wire [C_M00_AXI_DATA_WIDTH-1:0] r_offset_bus;
+	wire r_slv_valid; // Asserted when slave's RDATA is ready to be read
+	wire r_done;  // Asserted when read burst has completed
+
 // Instantiation of Axi Bus Interface S00_AXI
 	hip_transform_ctrl_slave_lite_v1_0_S00_AXI # ( 
 		.C_S_AXI_DATA_WIDTH(C_S00_AXI_DATA_WIDTH),
@@ -129,7 +175,24 @@
 		.S_AXI_RDATA(s00_axi_rdata),
 		.S_AXI_RRESP(s00_axi_rresp),
 		.S_AXI_RVALID(s00_axi_rvalid),
-		.S_AXI_RREADY(s00_axi_rready)
+		.S_AXI_RREADY(s00_axi_rready),
+		// HIP user logic
+		.core_busy(core_busy),
+		.core_done(core_done),
+		.core_error(core_error),
+		.start_pulse(start_pulse),
+		.soft_reset(soft_reset),
+		.algorithm(algorithm),
+		.mode(mode),
+		.threshold(threshold),
+		.rgb(rgb),
+		.img_width(img_width),
+		.img_height(img_height),
+		.kernel_size(kernel_size),
+		.kernel_scale(kernel_scale),
+		.src_addr(src_addr),
+		.dst_addr(dst_addr),
+		.kernel_flat(kernel_flat)
 	);
 
 // Instantiation of Axi Bus Interface M00_AXI
@@ -145,6 +208,22 @@
 		.C_M_AXI_RUSER_WIDTH(C_M00_AXI_RUSER_WIDTH),
 		.C_M_AXI_BUSER_WIDTH(C_M00_AXI_BUSER_WIDTH)
 	) hip_transform_ctrl_master_full_v1_0_M00_AXI_inst (
+		// Write Interface
+		.start_w(start_w),
+		.w_data_bus(w_data_bus),
+		.w_count_bus(w_count_bus),
+		.w_offset_bus(w_offset_bus),
+		.w_slv_ready(w_slv_ready),
+		.w_done(w_done),
+
+		// Read Interface
+		.start_r(start_r),
+		.r_data_bus(r_data_bus),
+		.r_count_bus(r_count_bus),
+		.r_offset_bus(r_offset_bus),
+		.r_slv_valid(r_slv_valid),
+		.r_done(r_done),
+
 		.M_AXI_ACLK(axi_aclk),
 		.M_AXI_ARESETN(axi_aresetn),
 		.M_AXI_AWID(m00_axi_awid),
@@ -192,6 +271,9 @@
 	);
 
 	// Add user logic here
+
+
+
 
 	// User logic ends
 
