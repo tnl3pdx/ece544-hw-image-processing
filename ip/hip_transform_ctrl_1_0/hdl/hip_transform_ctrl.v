@@ -365,66 +365,6 @@ module hip_transform_ctrl #
         .scaling_factor(scaling_factor)
     );
 
-
-    transform_ctrl #(
-        .AXI_DATA_WIDTH(C_M00_AXI_DATA_WIDTH),
-        .AXI_BEATS(C_M00_AXI_BURST_LEN),
-        .COLOR_BITS(8),
-        .COLORS(3),
-        .TRANSACTION_WIDTH(C_TRANSACTIONS_NUM),
-        .KERNEL_SIZE(3),
-        .SCALING_BITS(16),
-
-        .MAX_IMAGE_WIDTH(MAX_IMAGE_WIDTH),
-        .MAX_IMAGE_HEIGHT(MAX_IMAGE_HEIGHT)
-    ) tc_inst (
-        // Clock and Reset
-        .clk(axi_aclk),
-        .rst_n(axi_aresetn),
-
-        // ----- AXI Control Signals -----
-        .start_w(start_w),
-        .start_r(start_r),
-
-        // Write Interface
-        .w_data_bus(w_data_bus),
-        .w_count_bus(w_count_bus),
-        .w_offset_bus(w_offset_bus),
-        .w_slv_ready(w_slv_ready),
-        .w_data_valid(w_data_valid),
-        .w_done(w_done),
-
-        // Read Interface
-        .r_data_bus(r_data_bus),
-        .r_count_bus(r_count_bus),
-        .r_offset_bus(r_offset_bus),
-        .r_slv_valid(r_slv_valid),
-        .r_data_ready(r_data_ready),
-        .r_done(r_done),
-
-        // -----  Transform Control Signals -----
-        .start_transform(start_transform),
-        .en_gs(en_gs),
-        .en_thrs(en_thrs),
-        .en_conv(en_conv),
-        .en_sobel(en_sobel),
-        .transform_busy(transform_busy),
-
-        // -----  Transform Parameter Signals -----
-
-        // Resolution Signals
-        .image_width(image_width),
-        .image_height(image_height),
-
-        // Greyscale and Threshhold Inputs
-        .gs_scaling(gs_scaling),
-        .thrs_setpoint(thrs_setpoint),
-
-        // Kernel Inputs
-        //.kernel(kernel),
-        .scaling_factor(scaling_factor)
-    );
-
     // User logic ends
 
 endmodule
