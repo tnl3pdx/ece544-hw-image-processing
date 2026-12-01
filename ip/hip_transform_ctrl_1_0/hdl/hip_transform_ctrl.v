@@ -1,14 +1,15 @@
 `timescale 1 ns / 1 ps
 
 module hip_transform_ctrl #
-(
-    // Users to add parameters here
+    (
+        // Users to add parameters here
 
-    parameter integer MAX_IMAGE_WIDTH  = 1920,
-    parameter integer MAX_IMAGE_HEIGHT = 1080,
-
-    // User parameters ends
-    // Do not modify the parameters beyond this line
+        parameter integer MAX_IMAGE_WIDTH = 1920,
+        parameter integer MAX_IMAGE_HEIGHT = 1080,
+        parameter integer COLOR_BITS = 8,
+        parameter integer COLORS = 3,
+        parameter integer SCALING_BITS = 16,
+        parameter integer KERNEL_SIZE = 3,
 
     // Parameters of Axi Slave Bus Interface S00_AXI
     parameter integer C_S00_AXI_DATA_WIDTH  = 32,
@@ -361,6 +362,63 @@ module hip_transform_ctrl #
         .scaling_factor(scaling_factor)
     );
 
+    transform_ctrl #(
+        .AXI_DATA_WIDTH(C_M00_AXI_DATA_WIDTH),
+        .AXI_BEATS(C_M00_AXI_BURST_LEN),
+        .COLOR_BITS(8),
+        .COLORS(3),
+        .TRANSACTION_WIDTH(C_TRANSACTIONS_NUM),
+        .KERNEL_SIZE(3),
+        .SCALING_BITS(16),
 
+        .MAX_IMAGE_WIDTH(MAX_IMAGE_WIDTH),
+        .MAX_IMAGE_HEIGHT(MAX_IMAGE_HEIGHT)
+    ) tc_inst (
+        // Clock and Reset
+        .clk(axi_aclk),
+        .rst_n(axi_aresetn),
+
+        // ----- AXI Control Signals -----
+        .start_w(start_w),
+        .start_r(start_r),
+
+        // Write Interface
+        .w_data_bus(w_data_bus),
+        .w_count_bus(w_count_bus),
+        .w_offset_bus(w_offset_bus),
+        .w_slv_ready(w_slv_ready),
+        .w_data_valid(w_data_valid),
+        .w_done(w_done),
+
+        // Read Interface
+        .r_data_bus(r_data_bus),
+        .r_count_bus(r_count_bus),
+        .r_offset_bus(r_offset_bus),
+        .r_slv_valid(r_slv_valid),
+        .r_data_ready(r_data_ready),
+        .r_done(r_done),
+
+        // -----  Transform Control Signals -----
+        .start_transform(start_transform),
+        .en_gs(en_gs),
+        .en_thrs(en_thrs),
+        .transform_busy(transform_busy),
+
+        // -----  Transform Parameter Signals -----
+
+        // Resolution Signals
+        .image_width(image_width),
+        .image_height(image_height),
+
+        // Greyscale and Threshhold Inputs
+        .gs_scaling(gs_scaling),
+        .thrs_setpoint(thrs_setpoint),
+
+        // Kernel Inputs
+        //.kernel(kernel),
+        .scaling_factor(scaling_factor)
+    );
+
+    // User logic ends
 
 endmodule

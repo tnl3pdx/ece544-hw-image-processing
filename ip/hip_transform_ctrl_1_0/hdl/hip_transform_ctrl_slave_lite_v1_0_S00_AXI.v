@@ -1,11 +1,11 @@
 `timescale 1 ns / 1 ps
 
-	module hip_transform_ctrl_slave_lite_v1_0_S00_AXI #
-	(
-		// Users to add parameters here
+    module hip_transform_ctrl_slave_lite_v1_0_S00_AXI #
+    (
+        // Users to add parameters here
 
-		// User parameters ends
-		// Do not modify the parameters beyond this line
+        // User parameters ends
+        // Do not modify the parameters beyond this line
 
 		// Width of S_AXI data bus
 		parameter integer C_S_AXI_DATA_WIDTH	= 32,
@@ -30,8 +30,8 @@
 		output wire [8*25-1:0] kernel_flat,  // ours: all 25 kernel coefficients packed
 		output wire irq,                     // ours: interrupt, held until cleared at 0x30
 
-		// User ports ends
-		// Do not modify the ports beyond this line
+        // User ports ends
+        // Do not modify the ports beyond this line
 
 		// Global Clock Signal
 		input wire  S_AXI_ACLK,
@@ -77,16 +77,16 @@
 		input wire  S_AXI_RREADY
 	);
 
-	// AXI4LITE signals
-	reg [C_S_AXI_ADDR_WIDTH-1 : 0] 	axi_awaddr;
-	reg  	axi_awready;
-	reg  	axi_wready;
-	reg [1 : 0] 	axi_bresp;
-	reg  	axi_bvalid;
-	reg [C_S_AXI_ADDR_WIDTH-1 : 0] 	axi_araddr;
-	reg  	axi_arready;
-	reg [1 : 0] 	axi_rresp;
-	reg  	axi_rvalid;
+    // AXI4LITE signals
+    reg [C_S_AXI_ADDR_WIDTH-1 : 0] axi_awaddr;
+    reg axi_awready;
+    reg axi_wready;
+    reg [1 : 0] axi_bresp;
+    reg axi_bvalid;
+    reg [C_S_AXI_ADDR_WIDTH-1 : 0] axi_araddr;
+    reg  axi_arready;
+    reg [1 : 0] axi_rresp;
+    reg axi_rvalid;
 
 	// Example-specific design signals
 	localparam integer ADDR_LSB = (C_S_AXI_DATA_WIDTH/32) + 1;
