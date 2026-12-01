@@ -4,3 +4,4 @@ vivado*
 */ip_repo/
 .Xil/
 _ide/
+.vscode/*
