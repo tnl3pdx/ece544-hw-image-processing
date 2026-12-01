@@ -1,4 +1,3 @@
-
 `timescale 1 ns / 1 ps
 
 	module hip_transform_ctrl_slave_lite_v1_0_S00_AXI #
@@ -15,6 +14,24 @@
 	)
 	(
 		// Users to add ports here
+		// HIP core interface
+		input wire  core_busy,
+		input wire  core_done,
+		input wire  core_error,
+		output wire start_pulse,
+		output wire soft_reset,
+		output wire [2:0] algorithm,
+		output wire [2:0] mode,
+		output wire [7:0] threshold,
+		output wire [23:0] rgb,
+		output wire [31:0] img_width,
+		output wire [31:0] img_height,
+		output wire [3:0] kernel_size,
+		output wire [2:0] kernel_scale,
+		output wire [31:0] src_addr,
+		output wire [31:0] dst_addr,
+		output wire [8*25-1:0] kernel_flat,
+
 
 		// User ports ends
 		// Do not modify the ports beyond this line
@@ -420,8 +437,87 @@
 	          end                                       
 	        end                                         
 	// Implement memory mapped register select and read logic generation
-	  assign S_AXI_RDATA = (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h0) ? slv_reg0 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h1) ? slv_reg1 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h2) ? slv_reg2 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h3) ? slv_reg3 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h4) ? slv_reg4 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h5) ? slv_reg5 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h6) ? slv_reg6 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h7) ? slv_reg7 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h8) ? slv_reg8 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h9) ? slv_reg9 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hA) ? slv_reg10 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hB) ? slv_reg11 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hC) ? slv_reg12 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hD) ? slv_reg13 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hE) ? slv_reg14 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hF) ? slv_reg15 : 0; 
+	  assign S_AXI_RDATA = (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h0) ? slv_reg0 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h1) ? slv_reg1 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h2) ? slv_reg2 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h3) ? status_word : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h4) ? slv_reg4 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h5) ? slv_reg5 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h6) ? slv_reg6 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h7) ? slv_reg7 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h8) ? {27'd0, kidx} : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h9) ? kdat_rd : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hA) ? slv_reg10 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hB) ? slv_reg11 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hC) ? slv_reg12 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hD) ? slv_reg13 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hE) ? slv_reg14 : (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hF) ? slv_reg15 : 0; 
 	// Add user logic here
+	// ---- HIP user logic ----
+	// Index of the register being written or read (word address = byte address / 4)
+	//  0 CTRL  1 THRESHOLD  2 RGB  3 STATUS(RO)  4 WIDTH  5 HEIGHT
+	//  6 KSIZE 7 KSCALE     8 KIDX 9 KDATA       10 SRC   11 DST
+	wire       slv_reg_wren = S_AXI_WVALID;
+	wire [3:0] wr_idx = S_AXI_AWVALID ? S_AXI_AWADDR[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB]
+	                                  : axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB];
+
+	// Start and soft reset: one-cycle pulses on a CTRL write, ignored while busy
+	reg start_r;
+	reg soft_r;
+	always @(posedge S_AXI_ACLK) begin
+	    if (S_AXI_ARESETN == 1'b0) begin
+	        start_r <= 1'b0;
+	        soft_r  <= 1'b0;
+	    end else begin
+	        start_r <= slv_reg_wren && (wr_idx == 4'd0) && S_AXI_WSTRB[0] && S_AXI_WDATA[0] && !core_busy;
+	        soft_r  <= slv_reg_wren && (wr_idx == 4'd0) && S_AXI_WSTRB[0] && S_AXI_WDATA[1] && !core_busy;
+	    end
+	end
+	assign start_pulse = start_r;
+	assign soft_reset  = soft_r;
+
+	// Settings straight from the template registers
+	assign algorithm    = slv_reg0[4:2];
+	assign mode         = slv_reg0[7:5];
+	assign threshold    = slv_reg1[7:0];
+	assign rgb          = slv_reg2[23:0];
+	assign img_width    = slv_reg4;
+	assign img_height   = slv_reg5;
+	assign kernel_size  = slv_reg6[3:0];
+	assign kernel_scale = slv_reg7[2:0];
+	assign src_addr     = slv_reg10;
+	assign dst_addr     = slv_reg11;
+
+	// STATUS (read only): live status from the core
+	wire [31:0] status_word = {28'd0, kack, core_error, core_done, core_busy};
+
+	// Convolution kernel: 25 signed coefficients, index advances after each data write
+	reg signed [7:0] kreg [0:24];
+	reg [4:0]        kidx;
+	reg              kack;
+	integer          k;
+
+	wire wr_kidx = slv_reg_wren && (wr_idx == 4'd8);
+	wire wr_kdat = slv_reg_wren && (wr_idx == 4'd9) && !core_busy;
+
+	always @(posedge S_AXI_ACLK) begin
+	    if (S_AXI_ARESETN == 1'b0) begin
+	        kidx <= 5'd0;
+	        kack <= 1'b0;
+	        for (k = 0; k < 25; k = k + 1)
+	            kreg[k] <= 8'sd0;
+	    end else begin
+	        if (wr_kidx) begin
+	            kidx <= S_AXI_WDATA[4:0];
+	            kack <= 1'b0;
+	        end
+	        if (wr_kdat && kidx < 25) begin
+	            kreg[kidx] <= S_AXI_WDATA[7:0];
+	            if (kidx < 24)
+	                kidx <= kidx + 5'd1;
+	            kack <= 1'b1;
+	        end
+	    end
+	end
+
+	// Pack the kernel for the top level: coefficient k is kernel_flat[8*k +: 8]
+	genvar g;
+	generate
+	    for (g = 0; g < 25; g = g + 1) begin : g_kernel
+	        assign kernel_flat[8*g +: 8] = kreg[g];
+	    end
+	endgenerate
+
+	// KERNEL_DATA read-back at the current index (0 if out of range)
+	wire [31:0] kdat_rd = (kidx < 25) ? {{24{kreg[kidx][7]}}, kreg[kidx]} : 32'd0;
+	// ---- end HIP user logic ----
+
 
 	// User logic ends
 
