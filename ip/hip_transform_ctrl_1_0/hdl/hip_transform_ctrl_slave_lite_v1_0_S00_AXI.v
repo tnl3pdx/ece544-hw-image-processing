@@ -479,4 +479,6 @@
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hF)  ? slv_reg15 : 32'd0;           // template
 	// ours: end HIP user logic
 
-	endmodule
+    // User logic ends
+
+    endmodule
