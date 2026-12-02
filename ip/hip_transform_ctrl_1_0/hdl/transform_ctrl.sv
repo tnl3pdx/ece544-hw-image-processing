@@ -48,6 +48,8 @@ module transform_ctrl #(
     input  logic start_transform,
     input  logic en_gs,
     input  logic en_thrs,
+    input  logic en_conv,
+    input  logic en_sobel,
     output logic transform_busy,
 
     // -----  Transform Parameter Signals -----
