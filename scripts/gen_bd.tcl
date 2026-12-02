@@ -144,6 +144,7 @@ xilinx.com:ip:axis_data_fifo:2.0\
 xilinx.com:ip:axi_dma:7.1\
 xilinx.com:ip:smartconnect:1.0\
 xilinx.com:ip:mig_7series:4.2\
+xilinx.com:user:hip_transform_ctrl:1.0\
 "
 
    set list_ips_missing ""
@@ -362,12 +363,14 @@ proc create_hier_cell_hip_datapath { parentCell nameHier } {
 
   create_bd_intf_pin -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 M_AXIS
 
+  create_bd_intf_pin -mode Slave -vlnv xilinx.com:interface:aximm_rtl:1.0 S00_AXI
+
 
   # Create pins
   create_bd_pin -dir I -type rst areset_n
   create_bd_pin -dir I -type clk sysclk
   create_bd_pin -dir I -type clk refclk
-  create_bd_pin -dir O -type intr mm2s_introut
+  create_bd_pin -dir O -type intr int_done
 
   # Create instance: axis_data_fifo_0, and set properties
   set axis_data_fifo_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axis_data_fifo:2.0 axis_data_fifo_0 ]
@@ -413,7 +416,21 @@ proc create_hier_cell_hip_datapath { parentCell nameHier } {
   ] $mig_7series_0
 
 
+  # Create instance: hip_transform_ctrl_0, and set properties
+  set hip_transform_ctrl_0 [ create_bd_cell -type ip -vlnv xilinx.com:user:hip_transform_ctrl:1.0 hip_transform_ctrl_0 ]
+  set_property -dict [list \
+    CONFIG.C_M00_AXI_BURST_LEN {16} \
+    CONFIG.C_M00_AXI_BUSER_WIDTH {0} \
+    CONFIG.C_M00_AXI_RUSER_WIDTH {0} \
+    CONFIG.C_M00_AXI_TARGET_SLAVE_BASE_ADDR {0x80000000} \
+    CONFIG.C_M00_AXI_WUSER_WIDTH {0} \
+    CONFIG.MAX_IMAGE_HEIGHT {1080} \
+    CONFIG.MAX_IMAGE_WIDTH {1920} \
+  ] $hip_transform_ctrl_0
+
+
   # Create interface connections
+  connect_bd_intf_net -intf_net Conn1 [get_bd_intf_pins hip_transform_ctrl_0/S00_AXI] [get_bd_intf_pins S00_AXI]
   connect_bd_intf_net -intf_net Conn2 [get_bd_intf_pins axi_dma_0/S_AXI_LITE] [get_bd_intf_pins S_AXI_DMA]
   connect_bd_intf_net -intf_net Conn3 [get_bd_intf_pins axis_data_fifo_0/S_AXIS] [get_bd_intf_pins S_AXIS]
   connect_bd_intf_net -intf_net Conn4 [get_bd_intf_pins axis_data_fifo_1/M_AXIS] [get_bd_intf_pins M_AXIS]
@@ -421,12 +438,13 @@ proc create_hier_cell_hip_datapath { parentCell nameHier } {
   connect_bd_intf_net -intf_net axi_dma_0_M_AXI_MM2S [get_bd_intf_pins axi_dma_0/M_AXI_MM2S] [get_bd_intf_pins smartconnect_0/S00_AXI]
   connect_bd_intf_net -intf_net axi_dma_0_M_AXI_S2MM [get_bd_intf_pins axi_dma_0/M_AXI_S2MM] [get_bd_intf_pins smartconnect_0/S01_AXI]
   connect_bd_intf_net -intf_net axis_data_fifo_0_M_AXIS [get_bd_intf_pins axis_data_fifo_0/M_AXIS] [get_bd_intf_pins axi_dma_0/S_AXIS_S2MM]
+  connect_bd_intf_net -intf_net hip_transform_ctrl_0_M00_AXI [get_bd_intf_pins smartconnect_0/S02_AXI] [get_bd_intf_pins hip_transform_ctrl_0/M00_AXI]
   connect_bd_intf_net -intf_net mig_7series_0_DDR2 [get_bd_intf_pins DDR2_0] [get_bd_intf_pins mig_7series_0/DDR2]
   connect_bd_intf_net -intf_net smartconnect_0_M00_AXI [get_bd_intf_pins smartconnect_0/M00_AXI] [get_bd_intf_pins mig_7series_0/S_AXI]
 
   # Create port connections
-  connect_bd_net -net axi_dma_0_mm2s_introut  [get_bd_pins axi_dma_0/mm2s_introut] \
-  [get_bd_pins mm2s_introut]
+  connect_bd_net -net hip_transform_ctrl_0_int_done  [get_bd_pins hip_transform_ctrl_0/int_done] \
+  [get_bd_pins int_done]
   connect_bd_net -net mig_7series_0_mmcm_locked  [get_bd_pins mig_7series_0/mmcm_locked] \
   [get_bd_pins proc_sys_reset_0/dcm_locked]
   connect_bd_net -net mig_7series_0_ui_clk  [get_bd_pins mig_7series_0/ui_clk] \
@@ -447,12 +465,14 @@ proc create_hier_cell_hip_datapath { parentCell nameHier } {
   [get_bd_pins axis_data_fifo_1/s_axis_aclk] \
   [get_bd_pins axi_dma_0/m_axi_mm2s_aclk] \
   [get_bd_pins axi_dma_0/m_axi_s2mm_aclk] \
-  [get_bd_pins smartconnect_0/aclk]
+  [get_bd_pins smartconnect_0/aclk] \
+  [get_bd_pins hip_transform_ctrl_0/axi_aclk]
   connect_bd_net -net sysreset_n_1  [get_bd_pins areset_n] \
   [get_bd_pins axis_data_fifo_0/s_axis_aresetn] \
   [get_bd_pins axi_dma_0/axi_resetn] \
   [get_bd_pins axis_data_fifo_1/s_axis_aresetn] \
-  [get_bd_pins mig_7series_0/sys_rst]
+  [get_bd_pins mig_7series_0/sys_rst] \
+  [get_bd_pins hip_transform_ctrl_0/axi_aresetn]
 
   # Restore current instance
   current_bd_instance $oldCurInst
@@ -631,7 +651,7 @@ proc create_root_design { parentCell } {
   # Create instance: microblaze_0_axi_periph, and set properties
   set microblaze_0_axi_periph [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect:2.1 microblaze_0_axi_periph ]
   set_property -dict [list \
-    CONFIG.NUM_MI {6} \
+    CONFIG.NUM_MI {7} \
     CONFIG.NUM_SI {1} \
   ] $microblaze_0_axi_periph
 
@@ -680,6 +700,7 @@ proc create_root_design { parentCell } {
   connect_bd_intf_net -intf_net microblaze_0_axi_periph_M03_AXI [get_bd_intf_pins microblaze_0_axi_periph/M03_AXI] [get_bd_intf_pins axi_uartlite_0/S_AXI]
   connect_bd_intf_net -intf_net microblaze_0_axi_periph_M04_AXI [get_bd_intf_pins microblaze_0_axi_periph/M04_AXI] [get_bd_intf_pins axlite2wbsp_0/s_axi]
   connect_bd_intf_net -intf_net microblaze_0_axi_periph_M05_AXI [get_bd_intf_pins microblaze_0_axi_periph/M05_AXI] [get_bd_intf_pins hip_datapath/S_AXI_DMA]
+  connect_bd_intf_net -intf_net microblaze_0_axi_periph_M06_AXI [get_bd_intf_pins microblaze_0_axi_periph/M06_AXI] [get_bd_intf_pins hip_datapath/S00_AXI]
   connect_bd_intf_net -intf_net microblaze_0_debug [get_bd_intf_pins mdm_1/MBDEBUG_0] [get_bd_intf_pins microblaze_0/DEBUG]
   connect_bd_intf_net -intf_net microblaze_0_dlmb_1 [get_bd_intf_pins microblaze_0/DLMB] [get_bd_intf_pins microblaze_0_local_memory/DLMB]
   connect_bd_intf_net -intf_net microblaze_0_ilmb_1 [get_bd_intf_pins microblaze_0/ILMB] [get_bd_intf_pins microblaze_0_local_memory/ILMB]
@@ -709,7 +730,7 @@ proc create_root_design { parentCell } {
   [get_bd_ports m_wb_stb_0]
   connect_bd_net -net axlite2wbsp_0_m_wb_we  [get_bd_pins axlite2wbsp_0/m_wb_we] \
   [get_bd_ports m_wb_we_0]
-  connect_bd_net -net hip_datapath_mm2s_introut  [get_bd_pins hip_datapath/mm2s_introut] \
+  connect_bd_net -net hip_datapath_int_done  [get_bd_pins hip_datapath/int_done] \
   [get_bd_pins microblaze_0_xlconcat/In4]
   connect_bd_net -net m_wb_ack_0_1  [get_bd_ports m_wb_ack_0] \
   [get_bd_pins axlite2wbsp_0/m_wb_ack]
@@ -739,7 +760,8 @@ proc create_root_design { parentCell } {
   [get_bd_pins axlite2wbsp_0/s_axi_aclk] \
   [get_bd_pins microblaze_0_axi_periph/M04_ACLK] \
   [get_bd_pins hip_datapath/sysclk] \
-  [get_bd_pins microblaze_0_axi_periph/M05_ACLK]
+  [get_bd_pins microblaze_0_axi_periph/M05_ACLK] \
+  [get_bd_pins microblaze_0_axi_periph/M06_ACLK]
   connect_bd_net -net microblaze_0_intr  [get_bd_pins microblaze_0_xlconcat/dout] \
   [get_bd_pins microblaze_0_axi_intc/intr]
   connect_bd_net -net refclk_1  [get_bd_ports refclk] \
@@ -765,7 +787,8 @@ proc create_root_design { parentCell } {
   [get_bd_pins axlite2wbsp_0/s_axi_aresetn] \
   [get_bd_pins microblaze_0_axi_periph/M04_ARESETN] \
   [get_bd_pins microblaze_0_axi_periph/M05_ARESETN] \
-  [get_bd_pins hip_datapath/areset_n]
+  [get_bd_pins hip_datapath/areset_n] \
+  [get_bd_pins microblaze_0_axi_periph/M06_ARESETN]
 
   # Create address segments
   assign_bd_address -offset 0x41E00000 -range 0x00010000 -target_address_space [get_bd_addr_spaces microblaze_0/Data] [get_bd_addr_segs hip_datapath/axi_dma_0/S_AXI_LITE/Reg] -force
@@ -774,10 +797,12 @@ proc create_root_design { parentCell } {
   assign_bd_address -offset 0x40600000 -range 0x00010000 -target_address_space [get_bd_addr_spaces microblaze_0/Data] [get_bd_addr_segs axi_uartlite_0/S_AXI/Reg] -force
   assign_bd_address -offset 0x80000000 -range 0x00040000 -target_address_space [get_bd_addr_spaces microblaze_0/Data] [get_bd_addr_segs axlite2wbsp_0/s_axi/reg0] -force
   assign_bd_address -offset 0x00000000 -range 0x00040000 -target_address_space [get_bd_addr_spaces microblaze_0/Data] [get_bd_addr_segs microblaze_0_local_memory/dlmb_bram_if_cntlr/SLMB/Mem] -force
+  assign_bd_address -offset 0x44A00000 -range 0x00010000 -target_address_space [get_bd_addr_spaces microblaze_0/Data] [get_bd_addr_segs hip_datapath/hip_transform_ctrl_0/S00_AXI/S00_AXI_reg] -force
   assign_bd_address -offset 0x41200000 -range 0x00010000 -target_address_space [get_bd_addr_spaces microblaze_0/Data] [get_bd_addr_segs microblaze_0_axi_intc/S_AXI/Reg] -force
   assign_bd_address -offset 0x00000000 -range 0x00020000 -target_address_space [get_bd_addr_spaces microblaze_0/Instruction] [get_bd_addr_segs microblaze_0_local_memory/ilmb_bram_if_cntlr/SLMB/Mem] -force
   assign_bd_address -offset 0x80000000 -range 0x08000000 -target_address_space [get_bd_addr_spaces hip_datapath/axi_dma_0/Data_MM2S] [get_bd_addr_segs hip_datapath/mig_7series_0/memmap/memaddr] -force
   assign_bd_address -offset 0x80000000 -range 0x08000000 -target_address_space [get_bd_addr_spaces hip_datapath/axi_dma_0/Data_S2MM] [get_bd_addr_segs hip_datapath/mig_7series_0/memmap/memaddr] -force
+  assign_bd_address -offset 0x80000000 -range 0x08000000 -target_address_space [get_bd_addr_spaces hip_datapath/hip_transform_ctrl_0/M00_AXI] [get_bd_addr_segs hip_datapath/mig_7series_0/memmap/memaddr] -force
 
 
   # Restore current instance
