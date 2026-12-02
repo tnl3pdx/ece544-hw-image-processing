@@ -29,7 +29,7 @@ module hip_transform_ctrl #
 )
 (
     // Users to add ports here
-    // (HIP core signals are internal wires, not top-level ports)
+    output wire int_done,
     // User ports ends
     // Do not modify the ports beyond this line
 
@@ -169,7 +169,10 @@ module hip_transform_ctrl #
     wire [COLOR_BITS-1:0]        thrs_setpoint;
     wire [SCALING_BITS-1:0]      scaling_factor;
 
-    // Instantiation of Axi Bus Interface S00_AXI
+	assign int_transform_done = transform_busy;
+
+
+// Instantiation of Axi Bus Interface S00_AXI
     hip_transform_ctrl_slave_lite_v1_0_S00_AXI # (
         .C_S_AXI_DATA_WIDTH(C_S00_AXI_DATA_WIDTH),
         .C_S_AXI_ADDR_WIDTH(C_S00_AXI_ADDR_WIDTH)
@@ -361,6 +364,7 @@ module hip_transform_ctrl #
         //.kernel(kernel),
         .scaling_factor(scaling_factor)
     );
+
 
     transform_ctrl #(
         .AXI_DATA_WIDTH(C_M00_AXI_DATA_WIDTH),
