@@ -4,8 +4,12 @@ proc init_gui { IPINST } {
   #Adding Page
   set Page_0 [ipgui::add_page $IPINST -name "Page 0"]
   ipgui::add_param $IPINST -name "C_M00_AXI_TARGET_SLAVE_BASE_ADDR" -parent ${Page_0}
+  ipgui::add_static_text $IPINST -name "Image Settings" -parent ${Page_0} -text {Image Settings: The max resolution can be configured here. The setting is important for sizing the resources in the IP.}
   ipgui::add_param $IPINST -name "MAX_IMAGE_WIDTH" -parent ${Page_0}
   ipgui::add_param $IPINST -name "MAX_IMAGE_HEIGHT" -parent ${Page_0}
+  ipgui::add_static_text $IPINST -name "Kernel Settings" -parent ${Page_0} -text {Kernel Settings: The bit width for kernel size and scaling factors can be changed here}
+  ipgui::add_param $IPINST -name "SCALING_BITS" -parent ${Page_0}
+  ipgui::add_param $IPINST -name "KERNEL_SIZE" -parent ${Page_0}
 
 
 }

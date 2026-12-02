@@ -402,6 +402,8 @@ module hip_transform_ctrl #
         .start_transform(start_transform),
         .en_gs(en_gs),
         .en_thrs(en_thrs),
+        .en_conv(en_conv),
+        .en_sobel(en_sobel),
         .transform_busy(transform_busy),
 
         // -----  Transform Parameter Signals -----
