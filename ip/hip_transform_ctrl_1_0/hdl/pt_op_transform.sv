@@ -21,7 +21,7 @@ module pt_op_transform #(
     // Clock and Reset
     input logic clk,
     input logic rst_n,
-    input logic ext_rst_n,
+    input logic stall,
 
     // Data Signals
     input  logic [DATA_WIDTH-1:0] data_in,
@@ -52,12 +52,12 @@ module pt_op_transform #(
   // Output Register
   logic [COLOR_BITS-1:0] final_reg[COLORS];
 
-  // Valid registers
-  logic prop_valid0, prop_valid1, prop_valid2, prop_valid3, prop_valid4;
+  // Valid register
+  logic [4:0] valid_pipeline;
 
   // Transform Pipeline
   always_ff @(posedge clk) begin
-    if (!rst_n || !ext_rst_n) begin
+    if (!rst_n) begin
       for (int i = 0; i < COLORS; i = i + 1) begin
         a_reg[i] <= '0;
         b_reg[i] <= '0;
@@ -66,20 +66,12 @@ module pt_op_transform #(
       end
       gs_sum_reg <= '0;
       gs_clamped_reg <= '0;
-      prop_valid0 <= 1'b0;
-      prop_valid1 <= 1'b0;
-      prop_valid2 <= 1'b0;
-      prop_valid3 <= 1'b0;
-      prop_valid4 <= 1'b0;
-    end else begin
+      valid_pipeline <= '0;
+    end else if (!stall) begin
       // Greyscale and Threshold Path
       if (en_gs) begin
         // Pipeline valid signal
-        prop_valid0 <= data_in_valid;
-        prop_valid1 <= prop_valid0;
-        prop_valid2 <= prop_valid1;
-        prop_valid3 <= prop_valid2;
-        prop_valid4 <= prop_valid3;
+        valid_pipeline <= {valid_pipeline[3:0], data_in_valid};
 
         // Stage 1: Register Inputs into operand arrays
         for (int i = 0; i < COLORS; i++) begin
@@ -125,7 +117,7 @@ module pt_op_transform #(
         for (int i = 0; i < COLORS; i++) begin
           final_reg[i] <= data_in[i*COLOR_BITS+:COLOR_BITS];
         end
-        prop_valid4 <= data_in_valid;
+        valid_pipeline <= {data_in_valid, 4'b0};
       end
     end
   end
@@ -138,7 +130,6 @@ module pt_op_transform #(
     end
   end
 
-
   // Output Concatenation
   genvar i;
   generate
@@ -148,6 +139,6 @@ module pt_op_transform #(
   endgenerate
 
   // Valid signal assignment
-  assign data_out_valid = prop_valid4;
+  assign data_out_valid = valid_pipeline[4];
 
 endmodule : pt_op_transform
