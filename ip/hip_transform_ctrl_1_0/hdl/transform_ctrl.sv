@@ -10,8 +10,7 @@ module transform_ctrl #(
     parameter int MAX_IMAGE_WIDTH  = 1280,
     parameter int MAX_IMAGE_HEIGHT = 720,
 
-    parameter int IN_FIFO_DEPTH = 32,
-    parameter int EU_TEMP_FIFO_DEPTH = 32,
+    parameter int IN_FIFO_DEPTH  = 32,
     parameter int OUT_FIFO_DEPTH = 32,
 
     localparam int ARR_LEN = KERNEL_SIZE * KERNEL_SIZE,
@@ -70,6 +69,8 @@ module transform_ctrl #(
 
   localparam int PIXEL_BITS = IMAGE_WIDTH_BITS + IMAGE_HEIGHT_BITS;
 
+  // ---- Signals,Registers, and Assignments ----
+
   // State Typedefs and Variables
   typedef enum logic [1:0] {
     IDLE = 2'b00,
@@ -79,8 +80,6 @@ module transform_ctrl #(
   } tc_states;
 
   tc_states input_state, output_state;
-
-  // State Variables
 
   // AXI Burst Variables
   logic [AXI_DATA_WIDTH-1:0] in_addr, out_addr;  // byte offsets
@@ -103,49 +102,72 @@ module transform_ctrl #(
   end
 
   // Configuration Registers
-  logic en_gs_reg, en_thrs_reg;
+  logic en_gs_reg, en_thrs_reg, en_conv_reg, en_sobel_reg;
   logic [PL_DATA_WIDTH-1:0] gs_scaling_reg;
   logic [COLOR_BITS-1:0] thrs_setpoint_reg;
+  logic [IMAGE_WIDTH_BITS-1:0] image_width_reg;
+  logic [IMAGE_HEIGHT_BITS-1:0] image_height_reg;
+  logic signed [COLOR_BITS-1:0] kernel_reg[ARR_LEN-1:0];
+  logic signed [SCALING_BITS-1:0] scaling_factor_reg;
 
-  // Internal Signals
+  // Status Signals
   logic pending_r, pending_w;
   logic started_r, started_w;
   logic all_issued, all_collected;
 
+  // FIFO Status Signals
   logic in_fifo_empty, in_fifo_full, out_fifo_empty, out_fifo_full;
-  logic eu_temp_empty, eu_temp_full;
-  logic [$clog2(EU_TEMP_FIFO_DEPTH)-1:0] eu_temp_count;
 
+  // Internal Data Signals
   logic [PL_DATA_WIDTH-1:0] ff2pt_data;
-  logic ff2pt_valid;
-
   logic [PL_DATA_WIDTH-1:0] pt2eu_data;
   logic pt2eu_valid;
-
   logic [PL_DATA_WIDTH-1:0] eu2ff_data;
-  logic eu2ff_valid;
-
   logic [PL_DATA_WIDTH-1:0] ff2out_data;
 
-  logic pt_rst_n;
+  // Handshake and Stall signals
+  logic in_fifo_rd_en;
+  logic out_fifo_wr_en;
+  logic out_fifo_ready;
+  logic [$clog2(IN_FIFO_DEPTH)-1:0] in_fifo_count;
+  logic [$clog2(OUT_FIFO_DEPTH)-1:0] out_fifo_count;
 
-  localparam int PT_LATENCY = 5;  // pt_op_transform pipeline depth when en_gs=1
+  logic ff2pt_valid;
+  logic eu2ff_valid;
 
-  // Reserve eu_temp slots for pixels still inside pt_op_transform
-  assign ff2pt_valid = !in_fifo_empty && (eu_temp_count < EU_TEMP_FIFO_DEPTH - 1 - PT_LATENCY);
-  assign eu2ff_valid = !eu_temp_empty && !out_fifo_full;
+
+  logic g_stall;
+
+  // Handshake and Stall Assignments
+
+  // Output FIFO is ready if not full
+  assign out_fifo_ready = !out_fifo_full;
+
+  // Global stall if execution unit has valid data but output FIFO is not ready
+  assign g_stall = eu2ff_valid && !out_fifo_ready;
+
+  // Output FIFO write enable is asserted when execution unit has valid data and output FIFO is ready
+  assign out_fifo_wr_en = eu2ff_valid && out_fifo_ready;
+
+  // Input FIFO read enable is asserted when PT has valid data and there is no global stall
+  assign in_fifo_rd_en = ff2pt_valid && !g_stall;
+
+  // PT valid signal is asserted when input FIFO is not empty
+  assign ff2pt_valid = !in_fifo_empty;
 
   // Output Assignments
+  assign start_r = pending_r;  // Assert start read when there are pending read AXI request
+  assign start_w = pending_w;  // Assert start write when there are pending write AXI request
 
-  assign start_r = pending_r;
-  assign start_w = pending_w;
-  assign w_data_valid = !out_fifo_empty;
-  assign r_data_ready = !in_fifo_full;
+  assign w_data_valid = !out_fifo_empty;  // AXI Write gated if output FIFO is empty
+  assign r_data_ready = !in_fifo_full;  // AXI Read gated if input FIFO is full
+
+  // Asserted when either input or output state machine is not idle
   assign transform_busy = (input_state != IDLE) || (output_state != IDLE);
-
   assign w_data_bus = {{(AXI_DATA_WIDTH - PL_DATA_WIDTH) {1'b0}}, ff2out_data};
 
-  // Input/Output FIFOs
+  //---- FIFOs and Pipeline ----
+  // Input/Output FIFOs, PT Operation Transform and Execution Unit
 
   fifo_param #(
       .DATA_WIDTH(PL_DATA_WIDTH),
@@ -157,7 +179,7 @@ module transform_ctrl #(
 
       // Enable Signals
       .wr_en(r_slv_valid),
-      .rd_en(ff2pt_valid),
+      .rd_en(in_fifo_rd_en),
 
       // Data In and Out
       .data_in (r_data_bus[PL_DATA_WIDTH-1:0]),
@@ -166,7 +188,7 @@ module transform_ctrl #(
       // Status Signals
       .empty(in_fifo_empty),
       .full (in_fifo_full),
-      .count()
+      .count(in_fifo_count)
   );
 
   pt_op_transform #(
@@ -174,18 +196,19 @@ module transform_ctrl #(
       .COLOR_BITS(COLOR_BITS)
   ) pt_op_inst (
       // Clock and Reset
-      .clk(clk),
+      .clk  (clk),
       .rst_n(rst_n),
-      .ext_rst_n(pt_rst_n),
+      .stall(g_stall),
 
       // Data Signals
       .data_in (ff2pt_data),
       .data_out(pt2eu_data),
 
       // Control Signals
-      .data_in_valid(ff2pt_valid),
+      .data_in_valid (ff2pt_valid),
       .data_out_valid(pt2eu_valid),
-      .en_gs(en_gs_reg),
+
+      .en_gs  (en_gs_reg),
       .en_thrs(en_thrs_reg),
 
       // Greyscale and Threshold
@@ -193,39 +216,38 @@ module transform_ctrl #(
       .thrs_setpoint(thrs_setpoint_reg)
   );
 
-  /*
-    execution_unit #(
-        .KERNEL_SIZE(KERNEL_SIZE)
-    ) eu_inst (
-        // Clock and Reset
-        .clk(clk),
-        .rst_n(rst_n),
-
-        // Convolution Signals
-        .kernel(kernel),
-        .scaling_factor(scaling_factor),
-    );*/
-
-  fifo_param #(
+  execution_unit #(
       .DATA_WIDTH(PL_DATA_WIDTH),
-      .FIFO_DEPTH(EU_TEMP_FIFO_DEPTH)
-  ) eu_temp (
+      .COLOR_BITS(COLOR_BITS),
+      .KERNEL_SIZE(KERNEL_SIZE),
+      .SCALING_BITS(SCALING_BITS),
+      .IMAGE_WIDTH_BITS(IMAGE_WIDTH_BITS),
+      .IMAGE_HEIGHT_BITS(IMAGE_HEIGHT_BITS)
+  ) eu_inst (
       // Clock and Reset
       .clk  (clk),
       .rst_n(rst_n),
+      .stall(g_stall),
 
-      // Enable Signals
-      .wr_en(pt2eu_valid),
-      .rd_en(eu2ff_valid),
+      // Valid/Ready Signals
+      .data_in_valid (pt2eu_valid),
+      .data_out_valid(eu2ff_valid),
+
+      // Algorithm Selection
+      .en_conv (en_conv_reg),
+      .en_sobel(en_sobel_reg),
 
       // Data In and Out
       .data_in (pt2eu_data),
       .data_out(eu2ff_data),
 
-      // Status Signals
-      .empty(eu_temp_empty),
-      .full (eu_temp_full),
-      .count(eu_temp_count)
+      // Resolution Signals
+      .image_width (image_width_reg),
+      .image_height(image_height_reg),
+
+      // Convolution Signals
+      .kernel(kernel_reg),
+      .scaling_factor(scaling_factor_reg)
   );
 
   fifo_param #(
@@ -237,7 +259,7 @@ module transform_ctrl #(
       .rst_n(rst_n),
 
       // Enable Signals
-      .wr_en(eu2ff_valid),
+      .wr_en(out_fifo_wr_en),
       .rd_en(w_slv_ready),
 
       // Data In and Out
@@ -247,8 +269,10 @@ module transform_ctrl #(
       // Status Signals
       .empty(out_fifo_empty),
       .full (out_fifo_full),
-      .count()
+      .count(out_fifo_count)
   );
+
+  // ---- State Logic ----
 
   // Rising edge detection for start_transform signal
   logic start_transform_r, start_transform_edge;
@@ -261,7 +285,6 @@ module transform_ctrl #(
   end
   assign start_transform_edge = start_transform && !start_transform_r;
 
-
   // Input State Machine
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -270,13 +293,20 @@ module transform_ctrl #(
       thrs_setpoint_reg <= '0;
       en_gs_reg <= 1'b0;
       en_thrs_reg <= 1'b0;
+      en_conv_reg <= 1'b0;
+      en_sobel_reg <= 1'b0;
+      scaling_factor_reg <= '0;
+      for (int i = 0; i < ARR_LEN; i++) begin
+        kernel_reg[i] <= '0;
+      end
       in_addr <= '0;
       in_remaining <= '0;
       total_pixels <= '0;
       started_r <= 1'b0;
       pending_r <= 1'b0;
-      pt_rst_n <= 1'b1;
       all_issued <= 1'b0;
+      image_width_reg <= '0;
+      image_height_reg <= '0;
     end else begin
       case (input_state)
         IDLE: begin
@@ -289,10 +319,28 @@ module transform_ctrl #(
             thrs_setpoint_reg <= thrs_setpoint;
             en_gs_reg <= en_gs;
             en_thrs_reg <= en_thrs;
+            image_width_reg <= image_width;
+            image_height_reg <= image_height;
+
+            // Default mode: if custom convolution enabled, sobel ignored
+            if (en_conv) begin
+              en_conv_reg  <= en_conv;
+              en_sobel_reg <= 1'b0;
+            end else if (en_sobel) begin
+              en_conv_reg  <= 1'b0;
+              en_sobel_reg <= en_sobel;
+            end else begin
+              en_conv_reg  <= 1'b0;
+              en_sobel_reg <= 1'b0;
+            end
+            scaling_factor_reg <= scaling_factor;
+            for (int i = 0; i < ARR_LEN; i++) begin
+              kernel_reg[i] <= kernel[i];
+            end
+
             in_addr <= '0;
             in_remaining <= image_height * image_width;
             total_pixels <= image_height * image_width;
-            pt_rst_n <= 1'b0;
           end
 
           started_r  <= 1'b0;
@@ -300,8 +348,6 @@ module transform_ctrl #(
           all_issued <= 1'b0;
         end
         ISSUE: begin
-          pt_rst_n <= 1'b1;
-
           // Done Condition: when row target reached and no reads are ongoing
           if (all_issued && started_r == 1'b0) begin
             input_state <= DONE;
