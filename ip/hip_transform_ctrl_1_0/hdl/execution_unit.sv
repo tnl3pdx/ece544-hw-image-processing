@@ -52,16 +52,16 @@ module execution_unit #(
   logic window_valid;
 
   always_comb begin
-      for (int ch=0; ch<NUM_CH; ch++) begin
-          for (int i=0; i<ARR_LEN; i++) begin
-              window_array[ch][i] = window[i][(ch*COLOR_BITS)+:COLOR_BITS];
-          end
+    for (int ch = 0; ch < NUM_CH; ch++) begin
+      for (int i = 0; i < ARR_LEN; i++) begin
+        window_array[ch][i] = window[i][(ch*COLOR_BITS)+:COLOR_BITS];
       end
+    end
   end
 
-//window_array[ch][tap] = data_in[ch*COLOR_BITS+:COLOR_BITS];
+  //window_array[ch][tap] = data_in[ch*COLOR_BITS+:COLOR_BITS];
 
-  
+
   sliding_window_2d #(
       .DATA_WIDTH(DATA_WIDTH)
   ) sw_2d (
@@ -72,15 +72,15 @@ module execution_unit #(
 
       // Data Signals
       .data_in(data_in),
-      .window(window),
+      .window (window),
 
       // Configuration Signals
-      .image_width(image_width),
+      .image_width (image_width),
       .image_height(image_height),
 
       // Status Signals
       .data_in_valid,
-      .window_valid(window_valid),
+      .window_valid (window_valid),
       //
       // Used to check if sliding window can receive data without corruption
       // An output
