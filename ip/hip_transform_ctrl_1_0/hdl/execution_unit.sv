@@ -36,14 +36,26 @@ module execution_unit #(
 
   // ---- Sliding Window and Matrix Variables ----
 
+  localparam int NUM_CH = 3;
+  localparam int NUM_LANES = 3;
+
+  // Sobel kernels, element i pairs with colors[i] (row-major window)
+  localparam logic signed [COLOR_BITS-1:0] SOBEL_GX[ARR_LEN-1:0] = '{-1, 0, 1, -2, 0, 2, -1, 0, 1};
+  localparam logic signed [COLOR_BITS-1:0] SOBEL_GY[ARR_LEN-1:0] = '{-1, -2, -1, 0, 0, 0, 1, 2, 1};
+
+  typedef logic [COLOR_BITS-1:0] window_t[ARR_LEN];
+
   // Matrix Variables
-  logic [COLOR_BITS-1:0] window[ARR_LEN];
+  window_t window_array[NUM_CH];
+
   logic window_valid;
 
   // Temporary tap source until the 2D window generator is added.
   always_comb begin
-    for (int tap = 0; tap < ARR_LEN; tap++) begin
-      window[tap] = data_in[COLOR_BITS-1:0];
+    for (int ch = 0; ch < NUM_CH; ch++) begin
+      for (int tap = 0; tap < ARR_LEN; tap++) begin
+        window_array[ch][tap] = data_in[ch*COLOR_BITS+:COLOR_BITS];
+      end
     end
   end
   assign window_valid = data_in_valid;
@@ -59,7 +71,9 @@ module execution_unit #(
 
       // Data Signals
       .data_in(data_in),
-      .window_out(window),
+      .window_r(window_r),
+      .window_g(window_g),
+      .window_b(window_b),
 
       // Configuration Signals
       .image_width(image_width),
@@ -74,7 +88,6 @@ module execution_unit #(
 
   // Select Signals
   logic [2:0] rr_sel;
-  logic alg_sel;  // 0 - Custom Convolution, 1 - Sobel Operator
 
   // Round-robin control for convolution pipelines
   always_ff @(posedge clk) begin
@@ -89,135 +102,114 @@ module execution_unit #(
     end
   end
 
-  // Custom Convolution Signals
-  logic [COLOR_BITS-1:0] cc_color_output[3];
-  logic [COLOR_BITS-1:0] cc_dmux_output;
-
-  // Sobel Operator Signals
-  logic signed [COLOR_BITS+2:0] sb_gx_output[3];
-  logic signed [COLOR_BITS+2:0] sb_gy_output[3];
-  logic signed [COLOR_BITS+2:0] sb_gx_dmux_output, sb_gy_dmux_output;
-  logic [COLOR_BITS-1:0] sb_mag_output;
+  // Convolution lane outputs, indexed [lane][channel]
+  logic [COLOR_BITS-1:0] cc_color_output[NUM_LANES][NUM_CH];
+  logic [COLOR_BITS-1:0] sb_gx_output[NUM_LANES][NUM_CH];
+  logic [COLOR_BITS-1:0] sb_gy_output[NUM_LANES][NUM_CH];
+  logic cc_valid[NUM_LANES][NUM_CH];
+  logic sb_gx_valid[NUM_LANES][NUM_CH];
+  logic sb_gy_valid[NUM_LANES][NUM_CH];
 
   // Start Signals
   logic [2:0] cc_start;
   logic [2:0] sb_start;
 
-  // Custom Convolution Valid Signals
-  logic [2:0] cc_valid;
-  logic cc_dmux_valid;
+  // Selected per-channel results
+  logic [COLOR_BITS-1:0] cc_pix[NUM_CH];
+  logic [COLOR_BITS-1:0] sb_gx_sel[NUM_CH];
+  logic [COLOR_BITS-1:0] sb_gy_sel[NUM_CH];
+  logic [COLOR_BITS-1:0] sb_mag[NUM_CH];
+  logic mag_valid[NUM_CH];
 
-  // Sobel Operator Valid Signals
-  logic [2:0] sb_gx_valid;
-  logic [2:0] sb_gy_valid;
-  logic sb_gx_dmux_valid;
-  logic sb_gy_dmux_valid;
-  logic sb_dmux_valid;
-  logic sb_mag_valid;
+  logic cc_lane_done, sb_lane_done;
+  logic cc_pixel_valid, sb_pixel_valid, sb_mag_pixel_valid;
 
   // Custom Convolution Instantiations
-  genvar cc_i;
+  genvar gen_ch, gen_lane;
   generate
-    for (cc_i = 0; cc_i < 3; cc_i++) begin
-      convolution_unit #(
-          .COLOR_BITS  (COLOR_BITS),
-          .KERNEL_SIZE (KERNEL_SIZE),
-          .SCALING_BITS(SCALING_BITS)
-      ) cc_conv_unit (
-          // Clock and Reset
-          .clk(clk),
-          .reset(!rst_n),
-          .stall(stall),
-          // Signal to read a new value into the pipeline
-          .start(cc_start[cc_i]),
-          // Input kernel
-          .kernel(kernel),
-          // Input scaling factor.
-          .scaling_factor(scaling_factor),
-          // Input color array
-          .colors(window),
-          // Output value of convolution
-          .output_color(cc_color_output[cc_i]),
-          // High if the output is stable and ready
-          .valid(cc_valid[cc_i])
-      );
-    end
-  endgenerate
-
-  // Sobel Operator Instantiations
-  genvar sb_axis, sb_i;
-  generate
-    for (sb_axis = 0; sb_axis < 2; sb_axis++) begin
-      for (sb_i = 0; sb_i < 3; sb_i++) begin
-        if (sb_axis == 0) begin
-          convolution_unit #(
+    for (gen_ch = 0; gen_ch < NUM_CH; gen_ch++) begin : gen_cc_ch
+      for (gen_lane = 0; gen_lane < NUM_LANES; gen_lane++) begin : gen_cc_lane
+        convolution_unit #(
             .COLOR_BITS  (COLOR_BITS),
             .KERNEL_SIZE (KERNEL_SIZE),
             .SCALING_BITS(SCALING_BITS),
-            .OUTPUT_BITS (COLOR_BITS + 3),
-            .CLAMP_OUTPUT(1'b0)
-          ) sb_gx_conv_unit (
+            .ABS_OUTPUT  (1'b0)
+        ) cc_conv_unit (
             .clk(clk),
             .reset(!rst_n),
             .stall(stall),
-            .start(sb_start[sb_i]),
+            .start(cc_start[gen_lane]),
             .kernel(kernel),
             .scaling_factor(scaling_factor),
-            .colors(window),
-            .output_color(sb_gx_output[sb_i]),
-            .valid(sb_gx_valid[sb_i])
-          );
-        end else begin
-          convolution_unit #(
-            .COLOR_BITS  (COLOR_BITS),
-            .KERNEL_SIZE (KERNEL_SIZE),
-            .SCALING_BITS(SCALING_BITS),
-            .OUTPUT_BITS (COLOR_BITS + 3),
-            .CLAMP_OUTPUT(1'b0)
-          ) sb_gy_conv_unit (
-            .clk(clk),
-            .reset(!rst_n),
-            .stall(stall),
-            .start(sb_start[sb_i]),
-            .kernel(kernel),
-            .scaling_factor(scaling_factor),
-            .colors(window),
-            .output_color(sb_gy_output[sb_i]),
-            .valid(sb_gy_valid[sb_i])
-          );
-        end
+            .colors(window_array[gen_ch]),
+            .output_color(cc_color_output[gen_lane][gen_ch]),
+            .valid(cc_valid[gen_lane][gen_ch])
+        );
       end
     end
   endgenerate
 
-  magnitude_unit #(
-      .COLOR_BITS(COLOR_BITS),
-      .GRAD_BITS (COLOR_BITS + 3)
-  ) mag_unit (
-      .clk  (clk),
-      .rst_n(rst_n),
-      .ext_rst_n(rst_n),
-      .stall(stall),
-
-      .gx_valid(sb_gx_dmux_valid),
-      .gy_valid(sb_gy_dmux_valid),
-
-      .gx(sb_gx_dmux_output),
-      .gy(sb_gy_dmux_output),
-
-      .mag(sb_mag_output),
-      .mag_valid(sb_mag_valid)
-  );
-
-  // Algorithm Selection: 0 - Custom Convolution, 1 - Sobel Operator
-  always_comb begin
-    alg_sel = 1'b0;
-    if (en_conv) begin
-      alg_sel = 1'b0;
-    end else if (en_sobel) begin
-      alg_sel = 1'b1;
+  // Sobel Operator Instantiations
+  generate
+    for (gen_ch = 0; gen_ch < NUM_CH; gen_ch++) begin : gen_sb_ch
+      for (gen_lane = 0; gen_lane < NUM_LANES; gen_lane++) begin : gen_sb_lane
+        convolution_unit #(
+            .COLOR_BITS  (COLOR_BITS),
+            .KERNEL_SIZE (KERNEL_SIZE),
+            .SCALING_BITS(SCALING_BITS),
+            .ABS_OUTPUT  (1'b1)
+        ) sb_gx_conv_unit (
+            .clk(clk),
+            .reset(!rst_n),
+            .stall(stall),
+            .start(sb_start[gen_lane]),
+            .kernel(SOBEL_GX),
+            .scaling_factor(scaling_factor),
+            .colors(window_array[gen_ch]),
+            .output_color(sb_gx_output[gen_lane][gen_ch]),
+            .valid(sb_gx_valid[gen_lane][gen_ch])
+        );
+        convolution_unit #(
+            .COLOR_BITS  (COLOR_BITS),
+            .KERNEL_SIZE (KERNEL_SIZE),
+            .SCALING_BITS(SCALING_BITS),
+            .ABS_OUTPUT  (1'b1)
+        ) sb_gy_conv_unit (
+            .clk(clk),
+            .reset(!rst_n),
+            .stall(stall),
+            .start(sb_start[gen_lane]),
+            .kernel(SOBEL_GY),
+            .scaling_factor(scaling_factor),
+            .colors(window_array[gen_ch]),
+            .output_color(sb_gy_output[gen_lane][gen_ch]),
+            .valid(sb_gy_valid[gen_lane][gen_ch])
+        );
+      end
     end
-  end
+  endgenerate
+
+  // Magnitude Instantiations
+  generate
+    for (gen_ch = 0; gen_ch < NUM_CH; gen_ch++) begin : gen_mag_ch
+      magnitude_unit #(
+          .COLOR_BITS(COLOR_BITS)
+      ) mag_unit (
+          .clk(clk),
+          .rst_n(rst_n),
+          .ext_rst_n(rst_n),
+          .stall(stall),
+          .gx_valid(sb_pixel_valid),
+          .gy_valid(sb_pixel_valid),
+          .gx(sb_gx_sel[gen_ch]),
+          .gy(sb_gy_sel[gen_ch]),
+          .mag(sb_mag[gen_ch]),
+          .mag_valid(mag_valid[gen_ch])
+      );
+    end
+  endgenerate
+
+  assign sb_mag_pixel_valid = mag_valid[0] && mag_valid[1] && mag_valid[2];
 
   // Convolution Units Start Mux
   always_comb begin
@@ -233,39 +225,42 @@ module execution_unit #(
     end
   end
 
-  // Convolution Units Data Demux
+  // Lane selection: all channels of a lane complete on the same cycle
   always_comb begin
-    cc_dmux_output = '0;
-    sb_gx_dmux_output = '0;
-    sb_gy_dmux_output = '0;
-
-    for (int mux_i = 0; mux_i < 3; mux_i++) begin
-      if (!alg_sel) begin
-        if (cc_valid[mux_i]) begin
-          cc_dmux_output = cc_color_output[mux_i];
-        end
-      end else begin
-        if (sb_gx_valid[mux_i] && sb_gy_valid[mux_i]) begin
-          sb_gx_dmux_output = sb_gx_output[mux_i];
-          sb_gy_dmux_output = sb_gy_output[mux_i];
+    cc_pixel_valid = 1'b0;
+    for (int ch = 0; ch < NUM_CH; ch++) begin
+      cc_pix[ch] = '0;
+    end
+    for (int ln = 0; ln < NUM_LANES; ln++) begin
+      cc_lane_done = 1'b1;
+      for (int ch = 0; ch < NUM_CH; ch++) begin
+        cc_lane_done &= cc_valid[ln][ch];
+      end
+      if (cc_lane_done) begin
+        cc_pixel_valid = 1'b1;
+        for (int ch = 0; ch < NUM_CH; ch++) begin
+          cc_pix[ch] = cc_color_output[ln][ch];
         end
       end
     end
   end
 
-  // Convolution Units Valid Demux
   always_comb begin
-    cc_dmux_valid = 1'b0;
-    sb_gx_dmux_valid = 1'b0;
-    sb_gy_dmux_valid = 1'b0;
-
-    for (int mux_i = 0; mux_i < 3; mux_i++) begin
-      if (!alg_sel) begin
-        cc_dmux_valid |= cc_valid[mux_i];
-      end else begin
-        if (sb_gx_valid[mux_i] && sb_gy_valid[mux_i]) begin
-          sb_gx_dmux_valid = 1'b1;
-          sb_gy_dmux_valid = 1'b1;
+    sb_pixel_valid = 1'b0;
+    for (int ch = 0; ch < NUM_CH; ch++) begin
+      sb_gx_sel[ch] = '0;
+      sb_gy_sel[ch] = '0;
+    end
+    for (int ln = 0; ln < NUM_LANES; ln++) begin
+      sb_lane_done = 1'b1;
+      for (int ch = 0; ch < NUM_CH; ch++) begin
+        sb_lane_done &= sb_gx_valid[ln][ch] && sb_gy_valid[ln][ch];
+      end
+      if (sb_lane_done) begin
+        sb_pixel_valid = 1'b1;
+        for (int ch = 0; ch < NUM_CH; ch++) begin
+          sb_gx_sel[ch] = sb_gx_output[ln][ch];
+          sb_gy_sel[ch] = sb_gy_output[ln][ch];
         end
       end
     end
@@ -273,13 +268,10 @@ module execution_unit #(
 
   // Valid Logic
   always_comb begin
-    data_out_valid = 1'b0;
     if (en_conv) begin
-      // Select Custom Convolution
-      data_out_valid = cc_dmux_valid;
+      data_out_valid = cc_pixel_valid;
     end else if (en_sobel) begin
-      // Select Sobel Operator
-      data_out_valid = sb_mag_valid;
+      data_out_valid = sb_mag_pixel_valid;
     end else begin
       data_out_valid = data_in_valid;
     end
@@ -287,15 +279,15 @@ module execution_unit #(
 
   // Output Selection
   always_comb begin
-    data_out = '0;
+    data_out = data_in;
     if (en_conv) begin
-      // Select Custom Convolution
-      data_out = {cc_dmux_output, cc_dmux_output, cc_dmux_output};
+      for (int ch = 0; ch < NUM_CH; ch++) begin
+        data_out[ch*COLOR_BITS+:COLOR_BITS] = cc_pix[ch];
+      end
     end else if (en_sobel) begin
-      // Select Sobel Operator
-      data_out = {sb_mag_output, sb_mag_output, sb_mag_output};
-    end else begin
-      data_out = data_in;
+      for (int ch = 0; ch < NUM_CH; ch++) begin
+        data_out[ch*COLOR_BITS+:COLOR_BITS] = sb_mag[ch];
+      end
     end
   end
 

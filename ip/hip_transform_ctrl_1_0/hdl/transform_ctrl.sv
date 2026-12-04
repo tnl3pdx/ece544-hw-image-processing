@@ -10,8 +10,8 @@ module transform_ctrl #(
     parameter int MAX_IMAGE_WIDTH  = 1280,
     parameter int MAX_IMAGE_HEIGHT = 720,
 
-    parameter int IN_FIFO_DEPTH  = 32,
-    parameter int OUT_FIFO_DEPTH = 32,
+    parameter int IN_FIFO_DEPTH  = 16,
+    parameter int OUT_FIFO_DEPTH = 16,
 
     localparam int ARR_LEN = KERNEL_SIZE * KERNEL_SIZE,
     localparam int PL_DATA_WIDTH = COLOR_BITS * COLORS,
@@ -62,7 +62,7 @@ module transform_ctrl #(
     input logic [COLOR_BITS-1:0] thrs_setpoint,     // 0 - 2^COLOR_BITS-1 range
 
     // Kernel Inputs
-    input signed [COLOR_BITS-1:0] kernel[ARR_LEN-1:0],
+    input logic signed [ARR_LEN*COLOR_BITS-1:0] kernel,
     input logic signed [SCALING_BITS-1:0] scaling_factor
 
 );
@@ -335,7 +335,7 @@ module transform_ctrl #(
             end
             scaling_factor_reg <= scaling_factor;
             for (int i = 0; i < ARR_LEN; i++) begin
-              kernel_reg[i] <= kernel[i];
+              kernel_reg[i] <= kernel[i*COLOR_BITS+:COLOR_BITS];
             end
 
             in_addr <= '0;
