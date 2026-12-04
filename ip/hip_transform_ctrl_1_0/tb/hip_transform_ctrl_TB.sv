@@ -156,20 +156,63 @@ module tb_top ();
   endfunction
 
   // ---------------------------------------------------------------------------
-  // Golden model (mirrors pt_op_transform.sv)
-  //   en_gs = 0 : passthrough, en_thrs ignored
-  //   en_gs = 1 : sum = R*w[7:0] + G*w[15:8] + B*w[23:16]
-  //               clamped = (sum >= 65536) ? 255 : sum[15:8]
-  //               en_thrs ? (clamped > thrs ? FF : 00) replicated : {c,c,c}
+  // Golden model
+  //   Point stage (pt_op_transform.sv):
+  //     en_gs = 0 : passthrough, en_thrs ignored
+  //     en_gs = 1 : sum = R*w[7:0] + G*w[15:8] + B*w[23:16]
+  //                 clamped = (sum >= 65536) ? 255 : sum[15:8]
+  //                 en_thrs ? (clamped > thrs ? FF : 00) replicated : {c,c,c}
+  //   Execution stage (execution_unit.sv), per channel on the point output:
+  //     en_conv  : clamp(scale(v * sum(K)))                  ABS_OUTPUT = 0
+  //     en_sobel : alpha-max+beta-min(|scale(v*GX)|, |scale(v*GY)|)
+  //     neither  : bypass
+  //   Window placeholder: sliding_window_2d is not wired yet, so every tap of the
+  //   window equals the center channel value. Tap sums are therefore v * sum(taps).
+  //   Update the sum helpers when the real 2D window is added.
   // ---------------------------------------------------------------------------
-  function automatic logic [31:0] golden_pixel(input logic [31:0] pix, input bit gs, input bit thr,
-                                               input logic [23:0] scale, input logic [7:0] thrs);
+  localparam int TAPS = 9;
+  localparam int SOBEL_GX[TAPS] = '{-1, 0, 1, -2, 0, 2, -1, 0, 1};
+  localparam int SOBEL_GY[TAPS] = '{-1, -2, -1, 0, 0, 0, 1, 2, 1};
+
+  function automatic int sum_eu_kernel();
+    int s;
+    s = 0;
+    for (int i = 0; i < TAPS; i++) s += int'(eu_kernel[i]);
+    return s;
+  endfunction
+
+  function automatic int sum_taps(input int k[TAPS]);
+    int s;
+    s = 0;
+    for (int i = 0; i < TAPS; i++) s += k[i];
+    return s;
+  endfunction
+
+  // Same as convolution_unit: divide by (1+sf) or sf, optional abs, clamp to 8 bits
+  function automatic int scale_clamp(input int acc, input int sf, input bit abs_out);
+    int s;
+    s = (sf >= 0) ? acc / (1 + sf) : acc / sf;
+    if (abs_out && s < 0) s = -s;
+    if (s < 0) return 0;
+    if (s > 255) return 255;
+    return s;
+  endfunction
+
+  // Same as magnitude_unit: max + min*3/8, saturated to 8 bits
+  function automatic int alpha_beta(input int gx, input int gy);
+    int mx, mn, t;
+    mx = (gx > gy) ? gx : gy;
+    mn = (gx > gy) ? gy : gx;
+    t  = mx + (mn >> 2) + (mn >> 3);
+    return (t > 255) ? 255 : t;
+  endfunction
+
+  function automatic logic [23:0] golden_pt(input logic [23:0] pix, input bit gs, input bit thr,
+                                            input logic [23:0] scale, input logic [7:0] thrs);
     logic [7:0] r, g, b, c, t;
     int unsigned sum;
 
-    if (!gs) begin
-      return {8'h00, pix[23:0]};
-    end
+    if (!gs) return pix;
 
     r   = pix[7:0];
     g   = pix[15:8];
@@ -179,10 +222,35 @@ module tb_top ();
 
     if (thr) begin
       t = (c > thrs) ? 8'hFF : 8'h00;
-      return {8'h00, t, t, t};
+      return {t, t, t};
     end
 
-    return {8'h00, c, c, c};
+    return {c, c, c};
+  endfunction
+
+  // Full pipeline golden: point stage followed by the execution stage
+  function automatic logic [31:0] golden_pixel(input logic [31:0] pix, input bit gs, input bit thr,
+                                               input logic [23:0] scale, input logic [7:0] thrs);
+    logic [23:0] pt;
+    int v[3];
+    int o[3];
+    int gx, gy;
+
+    pt = golden_pt(pix[23:0], gs, thr, scale, thrs);
+    for (int ch = 0; ch < 3; ch++) begin
+      v[ch] = int'(pt[ch*8+:8]);
+      if (eu_conv) begin
+        o[ch] = scale_clamp(v[ch] * sum_eu_kernel(), int'(eu_scale), 1'b0);
+      end else if (eu_sobel) begin
+        gx    = scale_clamp(v[ch] * sum_taps(SOBEL_GX), int'(eu_scale), 1'b1);
+        gy    = scale_clamp(v[ch] * sum_taps(SOBEL_GY), int'(eu_scale), 1'b1);
+        o[ch] = alpha_beta(gx, gy);
+      end else begin
+        o[ch] = v[ch];
+      end
+    end
+
+    return {8'h00, 8'(o[2]), 8'(o[1]), 8'(o[0])};
   endfunction
 
   // ---------------------------------------------------------------------------
@@ -192,6 +260,9 @@ module tb_top ();
     force `TC.start_transform = 1'b0;
     force `TC.en_gs = 1'b0;
     force `TC.en_thrs = 1'b0;
+    force `TC.en_conv = 1'b0;
+    force `TC.en_sobel = 1'b0;
+    force `TC.scaling_factor = '0;
     force `TC.image_width = '0;
     force `TC.image_height = '0;
     force `TC.gs_scaling = '0;
@@ -199,6 +270,13 @@ module tb_top ();
   endtask
 
   // Static: force targets cannot take automatic task arguments
+  // Pack eu_kernel taps into the flat kernel port: tap i at bits [i*8 +: 8]
+  function automatic logic [TAPS*8-1:0] pack_eu_kernel();
+    logic [TAPS*8-1:0] p;
+    for (int i = 0; i < TAPS; i++) p[i*8+:8] = eu_kernel[i];
+    return p;
+  endfunction
+
   task drive_config(input int width, input int height, input bit gs, input bit thr,
                     input logic [23:0] scale, input logic [7:0] thrs);
     force `TC.image_width = 11'(width);
@@ -207,6 +285,28 @@ module tb_top ();
     force `TC.en_thrs = thr;
     force `TC.gs_scaling = scale;
     force `TC.thrs_setpoint = thrs;
+    // Execution-stage inputs. Forced directly on the transform_ctrl instance.
+    force `TC.en_conv = eu_conv;
+    force `TC.en_sobel = eu_sobel;
+    force `TC.scaling_factor = eu_scale;
+    force `TC.kernel = pack_eu_kernel();
+  endtask
+
+  task automatic set_eu(input bit conv, input bit sobel, input logic signed [15:0] sf);
+    eu_conv  = conv;
+    eu_sobel = sobel;
+    eu_scale = sf;
+  endtask
+
+  // Kernel presets (tap order does not matter under the placeholder window)
+  task automatic set_kernel(input int id);
+    case (id)
+      0: eu_kernel = '{default: 8'sd1};  // sum = 9
+      1: eu_kernel = '{default: -8'sd1};  // sum = -9
+      2:
+      eu_kernel = '{8'sd2, -8'sd1, 8'sd2, -8'sd1, 8'sd4, -8'sd1, 8'sd2, -8'sd1, 8'sd2};  // sum = 8
+      default: eu_kernel = '{default: '0};
+    endcase
   endtask
 
   // One-cycle start pulse (controller edge-detects start_transform)
