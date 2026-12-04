@@ -7,3 +7,4 @@ _ide/
 xvlog.pb
 xsim.dir/
 .vscode/*
+xsim.dir/*
