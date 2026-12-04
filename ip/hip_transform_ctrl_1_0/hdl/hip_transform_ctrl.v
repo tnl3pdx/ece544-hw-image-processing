@@ -119,7 +119,7 @@ module hip_transform_ctrl #
     localparam integer COLOR_BITS        = 8;
     localparam integer COLORS            = 3;
     localparam integer KERNEL_SIZE       = 3;
-    localparam integer SCALING_BITS      = 16;
+    localparam integer SCALING_BITS      = 16;   // ours: scaling_factor width, matches KSCALE register
     localparam integer PL_DATA_WIDTH     = COLOR_BITS * COLORS;
     localparam integer IMAGE_WIDTH_BITS  = $clog2(MAX_IMAGE_WIDTH + 1);
     localparam integer IMAGE_HEIGHT_BITS = $clog2(MAX_IMAGE_HEIGHT + 1);
@@ -153,7 +153,7 @@ module hip_transform_ctrl #
     wire [31:0] img_width;
     wire [31:0] img_height;
     wire [3:0]  kernel_size;
-    wire [2:0]  kernel_scale;
+    wire [15:0] kernel_scale;                 // ours: KSCALE, 16 bits signed
     wire [8*25-1:0] kernel_flat;
     wire        irq;
 
@@ -312,7 +312,7 @@ module hip_transform_ctrl #
     assign image_height    = img_height[IMAGE_HEIGHT_BITS-1:0];        // ours: low bits the controller uses
     assign gs_scaling      = rgb[PL_DATA_WIDTH-1:0];                   // ours: RGB register as greyscale weights
     assign thrs_setpoint   = threshold;                                // ours: THRESHOLD register
-    assign scaling_factor  = {{(SCALING_BITS-3){1'b0}}, kernel_scale}; // ours: 3-bit KSCALE zero-extended, meaning TBD
+   assign scaling_factor  = kernel_scale;    // ours: full 16-bit signed KSCALE, passed straight through
     // ---------------- end HIP glue ----------------
 
     // ---------------- transform_ctrl (Puryfy's, not commented) ----------------
