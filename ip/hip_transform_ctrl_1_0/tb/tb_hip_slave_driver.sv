@@ -38,7 +38,7 @@ module tb_hip_slave_driver;
   wire [23:0] rgb;
   wire [31:0] img_width, img_height;
   wire [3:0]  kernel_size;
-  wire [2:0]  kernel_scale;
+  wire [15:0] kernel_scale;      // ours: CHANGED, KSCALE is 16 bits signed
   wire [8*25-1:0] kernel_flat;
 
   integer fails = 0;
@@ -127,11 +127,20 @@ module tb_hip_slave_driver;
     axi_write(6'h14, 32'd480);
     check("height out", img_height, 32'd480);
 
-    // KSIZE / KSCALE
+    // KSIZE
     axi_write(6'h18, 32'd3);
     check("ksize out", kernel_size, 4'd3);
-    axi_write(6'h1C, 32'd2);
-    check("kscale out", kernel_scale, 3'd2);
+
+    // KSCALE: signed 16-bit. Write, then check the port and the read-back.
+    axi_write(6'h1C, 32'h00007FFF);    // positive maximum
+    check("kscale max out", kernel_scale, 16'h7FFF);
+    axi_read(6'h1C, r);
+    check("kscale max readback", r, 32'h00007FFF);
+
+    axi_write(6'h1C, 32'h0000FFFF);    // -1 in 16 bits
+    check("kscale -1 out", kernel_scale, 16'hFFFF);
+    axi_read(6'h1C, r);
+    check("kscale -1 readback", r, 32'h0000FFFF);
 
     // Kernel: write 9 coefficients via KIDX/KDATA, then read back index 0
     axi_write(6'h20, 32'd0);

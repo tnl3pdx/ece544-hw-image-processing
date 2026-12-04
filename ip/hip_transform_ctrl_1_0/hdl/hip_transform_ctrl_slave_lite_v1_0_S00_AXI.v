@@ -26,7 +26,7 @@
 		output wire [31:0] img_width,        // ours: WIDTH register
 		output wire [31:0] img_height,       // ours: HEIGHT register
 		output wire [3:0] kernel_size,       // ours: KSIZE register
-		output wire [2:0] kernel_scale,      // ours: KSCALE register
+                output wire [15:0] kernel_scale,     // ours: KSCALE register, signed -32768..32767
 		output wire [8*25-1:0] kernel_flat,  // ours: all 25 kernel coefficients packed
 		output wire irq,                     // ours: interrupt, held until cleared at 0x30
 
@@ -402,8 +402,8 @@
 	assign img_width    = slv_reg4;           // ours: WIDTH
 	assign img_height   = slv_reg5;           // ours: HEIGHT
 	assign kernel_size  = slv_reg6[3:0];      // ours: KSIZE bits 3:0
-	assign kernel_scale = slv_reg7[2:0];      // ours: KSCALE bits 2:0
-
+    assign kernel_scale = slv_reg7[15:0];     // ours: KSCALE bits 15:0, signed two's complement
+    reg              kack;                    // ours: 1 once a coefficient has been written
 	// ours: STATUS, read only, built from live signals
 	wire [31:0] status_word = {28'd0, kack, core_error, core_done, core_busy};
 
@@ -422,7 +422,7 @@
 	// ours: convolution kernel storage, 25 signed 8-bit coefficients
 	reg signed [7:0] kreg [0:24];             // ours
 	reg [4:0]        kidx;                    // ours: index of the next coefficient to write
-	reg              kack;                    // ours: 1 once a coefficient has been written
+
 	integer          k;                       // ours: reset loop counter
 
 	wire wr_kidx = slv_reg_wren && (wr_idx == 4'd8);                  // ours: write to KIDX
@@ -468,7 +468,7 @@
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h4)  ? slv_reg4 :                   // ours
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h5)  ? slv_reg5 :                   // ours
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h6)  ? slv_reg6 :                   // ours
-	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h7)  ? slv_reg7 :                   // ours
+	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h7)  ? slv_reg7 :                   // ours: returns full 32 bits, so KSCALE reads back as written
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h8)  ? {27'd0, kidx} :              // ours
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h9)  ? kdat_rd :                    // ours
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hA)  ? 32'd0 :                      // ours: SRC removed
