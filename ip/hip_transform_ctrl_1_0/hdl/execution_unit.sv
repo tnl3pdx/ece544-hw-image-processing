@@ -89,6 +89,8 @@ module execution_unit #(
 
   // ---- Convolution and Sobel Operator Control Signals ----
 
+  localparam GRAD_BITS = COLOR_BITS + 3;
+
   // Select Signals
   logic [2:0] rr_sel;
 
@@ -107,8 +109,8 @@ module execution_unit #(
 
   // Convolution lane outputs, indexed [lane][channel]
   logic [COLOR_BITS-1:0] cc_color_output[NUM_LANES][NUM_CH];
-  logic [COLOR_BITS-1:0] sb_gx_output[NUM_LANES][NUM_CH];
-  logic [COLOR_BITS-1:0] sb_gy_output[NUM_LANES][NUM_CH];
+  logic [GRAD_BITS-1:0] sb_gx_output[NUM_LANES][NUM_CH];
+  logic [GRAD_BITS-1:0] sb_gy_output[NUM_LANES][NUM_CH];
   logic cc_valid[NUM_LANES][NUM_CH];
   logic sb_gx_valid[NUM_LANES][NUM_CH];
   logic sb_gy_valid[NUM_LANES][NUM_CH];
@@ -119,9 +121,9 @@ module execution_unit #(
 
   // Selected per-channel results
   logic [COLOR_BITS-1:0] cc_pix[NUM_CH];
-  logic [COLOR_BITS-1:0] sb_gx_sel[NUM_CH];
-  logic [COLOR_BITS-1:0] sb_gy_sel[NUM_CH];
-  logic [COLOR_BITS-1:0] sb_mag[NUM_CH];
+  logic [GRAD_BITS-1:0] sb_gx_sel[NUM_CH];
+  logic [GRAD_BITS-1:0] sb_gy_sel[NUM_CH];
+  logic [GRAD_BITS-1:0] sb_mag[NUM_CH];
   logic mag_valid[NUM_CH];
 
   logic cc_lane_done, sb_lane_done;
@@ -169,7 +171,7 @@ module execution_unit #(
             .kernel(SOBEL_GX),
             .scaling_factor(scaling_factor),
             .colors(window_array[gen_ch]),
-            .output_color(sb_gx_output[gen_lane][gen_ch]),
+            .unclamped_color(sb_gx_output[gen_lane][gen_ch]),
             .valid(sb_gx_valid[gen_lane][gen_ch])
         );
         convolution_unit #(
@@ -185,7 +187,7 @@ module execution_unit #(
             .kernel(SOBEL_GY),
             .scaling_factor(scaling_factor),
             .colors(window_array[gen_ch]),
-            .output_color(sb_gy_output[gen_lane][gen_ch]),
+            .unclamped_color(sb_gy_output[gen_lane][gen_ch]),
             .valid(sb_gy_valid[gen_lane][gen_ch])
         );
       end
