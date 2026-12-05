@@ -169,11 +169,29 @@ module hip_transform_ctrl #
     wire [COLOR_BITS-1:0]        thrs_setpoint;
     wire [SCALING_BITS-1:0]      scaling_factor;
 
-	assign int_transform_done = transform_busy;
 
+    // TEMP bring-up drivers (remove once AXI control registers drive these)
+    reg [7:0] tmp_cnt;
+    always @(posedge axi_aclk) begin
+        if (!axi_aresetn) tmp_cnt <= 8'd0;
+        else              tmp_cnt <= tmp_cnt + 8'd1;
+    end
 
-	assign int_transform_done = transform_busy;
+    assign start_transform = tmp_cnt[7];
+    assign en_gs           = 1'b0;
+    assign en_thrs         = 1'b0;
+    assign en_conv         = tmp_cnt[6];
+    assign en_sobel        = ~tmp_cnt[6];
+    assign image_width     = 11'd640;
+    assign image_height    = 11'd480;
+    assign gs_scaling      = {PL_DATA_WIDTH{1'b0}};
+    assign thrs_setpoint   = {COLOR_BITS{1'b0}};
+    assign scaling_factor  = 16'd3;
 
+    // Identity kernel: center tap (index 4) = 1
+    wire signed [ARR_LEN*COLOR_BITS-1:0] kernel_flat = {8'd0, 8'd0, 8'd0, 8'd0, 8'd1, 8'd0, 8'd0, 8'd0, 8'd0};
+
+    assign int_done = transform_busy;
 
 // Instantiation of Axi Bus Interface S00_AXI
     hip_transform_ctrl_slave_lite_v1_0_S00_AXI # (
@@ -366,7 +384,8 @@ module hip_transform_ctrl #
         .gs_scaling(gs_scaling),
         .thrs_setpoint(thrs_setpoint),
 
-        //.kernel(kernel),
+        // Kernel Inputs
+        .kernel(kernel_flat),
         .scaling_factor(scaling_factor)
     );
 

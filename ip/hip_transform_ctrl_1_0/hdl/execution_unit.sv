@@ -37,7 +37,7 @@ module execution_unit #(
   // ---- Sliding Window and Matrix Variables ----
 
   localparam int NUM_CH = 3;
-  localparam int NUM_LANES = 3;
+  localparam int NUM_LANES = 5;
 
   // Sobel kernels, element i pairs with colors[i] (row-major window)
   localparam logic signed [COLOR_BITS-1:0] SOBEL_GX[ARR_LEN-1:0] = '{-1, 0, 1, -2, 0, 2, -1, 0, 1};
@@ -92,17 +92,17 @@ module execution_unit #(
   localparam GRAD_BITS = COLOR_BITS + 3;
 
   // Select Signals
-  logic [2:0] rr_sel;
+  logic [NUM_LANES-1:0] rr_sel;
 
   // Round-robin control for convolution pipelines
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      rr_sel <= 3'b001;
+      rr_sel <= NUM_LANES'(1);
     end else if (!stall) begin
       // If input is valid and the output window is valid,
       // rotate select register to the next convolution unit(s)
       if (window_valid) begin
-        rr_sel <= {rr_sel[1:0], rr_sel[2]};
+        rr_sel <= {rr_sel[NUM_LANES-2:0], rr_sel[NUM_LANES-1]};
       end
     end
   end
@@ -116,8 +116,8 @@ module execution_unit #(
   logic sb_gy_valid[NUM_LANES][NUM_CH];
 
   // Start Signals
-  logic [2:0] cc_start;
-  logic [2:0] sb_start;
+  logic [NUM_LANES-1:0] cc_start;
+  logic [NUM_LANES-1:0] sb_start;
 
   // Selected per-channel results
   logic [COLOR_BITS-1:0] cc_pix[NUM_CH];
@@ -218,10 +218,10 @@ module execution_unit #(
 
   // Convolution Units Start Mux
   always_comb begin
-    cc_start = 3'b000;
-    sb_start = 3'b000;
+    cc_start = '0;
+    sb_start = '0;
 
-    for (int mux_i = 0; mux_i < 3; mux_i++) begin
+    for (int mux_i = 0; mux_i < NUM_LANES; mux_i++) begin
       if (en_conv) begin
         cc_start[mux_i] = rr_sel[mux_i] ? window_valid : 1'b0;
       end else if (en_sobel) begin

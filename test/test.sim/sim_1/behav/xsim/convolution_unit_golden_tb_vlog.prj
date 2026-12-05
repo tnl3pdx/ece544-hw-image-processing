@@ -1,0 +1,10 @@
+# compile verilog/system verilog design source files
+sv xil_defaultlib  \
+"../../../../../ip/hip_transform_ctrl_1_0/hdl/convolution_unit.sv" \
+"../../../../../ip/hip_transform_ctrl_1_0/tb/convolution_unit_golden_tb.sv" \
+
+# compile glbl module
+verilog xil_defaultlib "glbl.v"
+
+# Do not sort compile order
+nosort

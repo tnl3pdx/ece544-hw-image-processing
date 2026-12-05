@@ -9,6 +9,9 @@ localparam ARR_LEN=KERNEL_SIZE*KERNEL_SIZE;
 localparam REMAINDER=ARR_LEN % NCYCLES;
 // boolean value that is true if there is a remainder
 localparam HAS_REMAINDER= REMAINDER != 0 ? 1 : 0;
+// sampled cycles from start to valid (2 extra stages plus registered valid)
+localparam ACC_DONE = NCYCLES + HAS_REMAINDER;
+localparam VALID_DELAY = ACC_DONE + 3;
 
 logic clk, reset;
 logic start;
@@ -17,6 +20,8 @@ logic [COLOR_BITS-1:0] colors [ARR_LEN-1:0];
 logic [COLOR_BITS-1:0] output_color;
 logic signed [SCALING_BITS-1:0] scaling_factor;
 logic valid;
+logic stall = 1'b0;
+logic [COLOR_BITS+2:0] unclamped_color;
 
 convolution_unit #(.COLOR_BITS(COLOR_BITS),.KERNEL_SIZE(KERNEL_SIZE),.NCYCLES(NCYCLES)) dut (.*);
 
@@ -77,8 +82,8 @@ initial begin
         @(posedge clk);
     end
     
-    // blur kernel
-    scaling_factor = 8;
+    // blur kernel, divide by 8 (scaling_factor encodes 2^k-1)
+    scaling_factor = 7;
     for (int i=0; i<TESTCASES; i++) begin
         foreach (colors[j]) colors[j] = 8'($urandom);
         kernel = '{
@@ -110,13 +115,13 @@ default clocking cb_main @(posedge clk);
 endclocking
 
 property valid_after_start;
-    start ##1 !start[*NCYCLES-1 + HAS_REMAINDER] |=> valid;
+    start |-> ##VALID_DELAY valid;
 endproperty
 p_valid_after_start: assert property (disable iff (reset) valid_after_start);
 
 property correct_output_color;
     int total;
-    (start,total=calculate_total(scaling_factor,kernel,colors)) ##[1:NCYCLES] valid |-> (total == int'(output_color));
+    (start,total=calculate_total(scaling_factor,kernel,colors)) ##VALID_DELAY valid |-> (total == int'(output_color));
 endproperty
 p_correct_output_color: assert property (disable iff (reset) correct_output_color);
 
