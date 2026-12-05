@@ -47,42 +47,45 @@ module execution_unit #(
 
   // Matrix Variables
   window_t window_array[NUM_CH];
+  logic [ARR_LEN-1:0][DATA_WIDTH-1:0] window;
 
   logic window_valid;
 
-  // Temporary tap source until the 2D window generator is added.
   always_comb begin
-    for (int ch = 0; ch < NUM_CH; ch++) begin
-      for (int tap = 0; tap < ARR_LEN; tap++) begin
-        window_array[ch][tap] = data_in[ch*COLOR_BITS+:COLOR_BITS];
+      for (int ch=0; ch<NUM_CH; ch++) begin
+          for (int i=0; i<ARR_LEN; i++) begin
+              window_array[ch][i] = window[i][(ch*COLOR_BITS)+:COLOR_BITS];
+          end
       end
-    end
   end
-  assign window_valid = data_in_valid;
 
-  /*
+//window_array[ch][tap] = data_in[ch*COLOR_BITS+:COLOR_BITS];
+
+  
   sliding_window_2d #(
       .DATA_WIDTH(DATA_WIDTH)
   ) sw_2d (
       // Clock and Reset
-      .clk(clk),
-      .reset(rst_n),
+      .clk,
+      .rst_n,
       .stall(stall),
 
       // Data Signals
       .data_in(data_in),
-      .window_r(window_r),
-      .window_g(window_g),
-      .window_b(window_b),
+      .window(window),
 
       // Configuration Signals
       .image_width(image_width),
       .image_height(image_height),
 
       // Status Signals
-      .data_valid(data_in_valid),
-      .window_valid(window_valid)
-  );*/
+      .data_in_valid,
+      .window_valid(window_valid),
+      //
+      // Used to check if sliding window can receive data without corruption
+      // An output
+      .data_in_ready()
+  );
 
   // ---- Convolution and Sobel Operator Control Signals ----
 
