@@ -47,23 +47,34 @@ int MBWB_HIP_WaitNotBusy(u32 max_polls)
 }
 
 /* -------------------------------------------------------------------------- */
+/*  Interrupt                                                                 */
+/* -------------------------------------------------------------------------- */
+
+int MBWB_HIP_IsIrqPending(void)
+{
+    return (MBWB_HIP_ReadReg(MBWB_HIP_REG_IRQ) & MBWB_HIP_IRQ_PENDING) != 0U;
+}
+
+void MBWB_HIP_ClearIrq(void)
+{
+    MBWB_HIP_WriteReg(MBWB_HIP_REG_IRQ, MBWB_HIP_IRQ_PENDING);
+}
+
+/* -------------------------------------------------------------------------- */
 /*  Control                                                                   */
 /* -------------------------------------------------------------------------- */
 
 int MBWB_HIP_SetAlgorithm(MBWB_HIP_Algo_t algorithm)
 {
-    u32 ctrl;
-
     if ((u32)algorithm > (u32)MBWB_HIP_ALGO_CONVOLUTION) {
         return MBWB_HIP_ERR_ARG;
     }
     if (MBWB_HIP_IsBusy()) {
         return MBWB_HIP_ERR_BUSY;
     }
-    /* Keep the MODE field; write only the ALGORITHM field. */
-    ctrl = MBWB_HIP_ReadReg(MBWB_HIP_REG_CTRL) & MBWB_HIP_CTRL_MODE_MASK;
+    /* CTRL bits 7:5 are reserved, so only the ALGORITHM field is written. */
     MBWB_HIP_WriteReg(MBWB_HIP_REG_CTRL,
-                      ctrl | (((u32)algorithm << MBWB_HIP_CTRL_ALGO_SHIFT) & MBWB_HIP_CTRL_ALGO_MASK));
+                      ((u32)algorithm << MBWB_HIP_CTRL_ALGO_SHIFT) & MBWB_HIP_CTRL_ALGO_MASK);
     return MBWB_HIP_OK;
 }
 
@@ -74,8 +85,8 @@ int MBWB_HIP_Start(void)
     if (MBWB_HIP_IsBusy()) {
         return MBWB_HIP_ERR_BUSY;
     }
-    /* Keep the current algorithm and mode; START is self-clearing in hardware. */
-    ctrl = MBWB_HIP_ReadReg(MBWB_HIP_REG_CTRL) & (MBWB_HIP_CTRL_ALGO_MASK | MBWB_HIP_CTRL_MODE_MASK);
+    /* Keep the current algorithm; START is self-clearing in hardware. */
+    ctrl = MBWB_HIP_ReadReg(MBWB_HIP_REG_CTRL) & MBWB_HIP_CTRL_ALGO_MASK;
     MBWB_HIP_WriteReg(MBWB_HIP_REG_CTRL, ctrl | MBWB_HIP_CTRL_START);
     return MBWB_HIP_OK;
 }
@@ -87,7 +98,8 @@ int MBWB_HIP_SoftReset(void)
     if (MBWB_HIP_IsBusy()) {
         return MBWB_HIP_ERR_BUSY;
     }
-    ctrl = MBWB_HIP_ReadReg(MBWB_HIP_REG_CTRL) & (MBWB_HIP_CTRL_ALGO_MASK | MBWB_HIP_CTRL_MODE_MASK);
+    /* Keep the current algorithm. */
+    ctrl = MBWB_HIP_ReadReg(MBWB_HIP_REG_CTRL) & MBWB_HIP_CTRL_ALGO_MASK;
     MBWB_HIP_WriteReg(MBWB_HIP_REG_CTRL, ctrl | MBWB_HIP_CTRL_SOFT_RESET);
     return MBWB_HIP_OK;
 }
@@ -185,7 +197,7 @@ void MBWB_HIP_GetImageSize(u32 *width, u32 *height)
 
 int MBWB_HIP_SetKernelSize(u32 n)
 {
-    if (n != 1U && n != 3U && n != 5U) {
+    if (n != 3U) {                      /* only 3x3 is implemented in the RTL */
         return MBWB_HIP_ERR_ARG;
     }
     if (MBWB_HIP_IsBusy()) {
@@ -208,13 +220,22 @@ int MBWB_HIP_SetKernelScale(u32 shift)
     if (MBWB_HIP_IsBusy()) {
         return MBWB_HIP_ERR_BUSY;
     }
-    MBWB_HIP_WriteReg(MBWB_HIP_REG_KERNEL_SCALE, shift);
+    /* The RTL divides by (KERNEL_SCALE + 1), so store 2^shift - 1. */
+    MBWB_HIP_WriteReg(MBWB_HIP_REG_KERNEL_SCALE, (1U << shift) - 1U);
     return MBWB_HIP_OK;
 }
 
 u32 MBWB_HIP_GetKernelScale(void)
 {
-    return MBWB_HIP_ReadReg(MBWB_HIP_REG_KERNEL_SCALE) & 0x7U;
+    u32 v = MBWB_HIP_ReadReg(MBWB_HIP_REG_KERNEL_SCALE) & 0xFFFFU;
+    u32 shift;
+
+    for (shift = 0U; shift <= 7U; shift++) {
+        if (v == ((1U << shift) - 1U)) {
+            return shift;
+        }
+    }
+    return 0xFFFFFFFFU;                 /* not a value the driver writes */
 }
 
 int MBWB_HIP_LoadKernel(const s8 *coeffs, u32 count)
@@ -245,59 +266,4 @@ int MBWB_HIP_LoadKernel(const s8 *coeffs, u32 count)
         }
     }
     return MBWB_HIP_OK;
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Job (DDR) registers                                                       */
-/* -------------------------------------------------------------------------- */
-
-int MBWB_HIP_SetMode(u32 mode)
-{
-    u32 ctrl;
-
-    if (mode > 7U) {
-        return MBWB_HIP_ERR_ARG;
-    }
-    if (MBWB_HIP_IsBusy()) {
-        return MBWB_HIP_ERR_BUSY;
-    }
-    /* Keep the algorithm; write the mode field. */
-    ctrl = MBWB_HIP_ReadReg(MBWB_HIP_REG_CTRL) & MBWB_HIP_CTRL_ALGO_MASK;
-    MBWB_HIP_WriteReg(MBWB_HIP_REG_CTRL,
-                      ctrl | ((mode << MBWB_HIP_CTRL_MODE_SHIFT) & MBWB_HIP_CTRL_MODE_MASK));
-    return MBWB_HIP_OK;
-}
-
-u32 MBWB_HIP_GetMode(void)
-{
-    return (MBWB_HIP_ReadReg(MBWB_HIP_REG_CTRL) & MBWB_HIP_CTRL_MODE_MASK)
-           >> MBWB_HIP_CTRL_MODE_SHIFT;
-}
-
-int MBWB_HIP_SetSrcAddr(u32 byte_offset)
-{
-    if (MBWB_HIP_IsBusy()) {
-        return MBWB_HIP_ERR_BUSY;
-    }
-    MBWB_HIP_WriteReg(MBWB_HIP_REG_SRC_ADDR, byte_offset);
-    return MBWB_HIP_OK;
-}
-
-u32 MBWB_HIP_GetSrcAddr(void)
-{
-    return MBWB_HIP_ReadReg(MBWB_HIP_REG_SRC_ADDR);
-}
-
-int MBWB_HIP_SetDstAddr(u32 byte_offset)
-{
-    if (MBWB_HIP_IsBusy()) {
-        return MBWB_HIP_ERR_BUSY;
-    }
-    MBWB_HIP_WriteReg(MBWB_HIP_REG_DST_ADDR, byte_offset);
-    return MBWB_HIP_OK;
-}
-
-u32 MBWB_HIP_GetDstAddr(void)
-{
-    return MBWB_HIP_ReadReg(MBWB_HIP_REG_DST_ADDR);
 }

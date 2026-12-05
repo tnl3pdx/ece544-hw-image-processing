@@ -50,6 +50,7 @@ module transform_ctrl #(
     input  logic en_conv,
     input  logic en_sobel,
     output logic transform_busy,
+    output logic done_pulse,
 
     // -----  Transform Parameter Signals -----
 
@@ -169,6 +170,12 @@ module transform_ctrl #(
 
   // Asserted when either input or output state machine is not idle
   assign transform_busy = (input_state != IDLE) || (output_state != IDLE);
+
+  // One-clock pulse after both state machines have reached DONE (last write response received)
+  always_ff @(posedge clk) begin
+    if (!rst_n) done_pulse <= 1'b0;
+    else done_pulse <= (input_state == DONE) && (output_state == DONE);
+  end
   assign w_data_bus = {{(AXI_DATA_WIDTH - PL_DATA_WIDTH) {1'b0}}, ff2out_data};
 
   //---- FIFOs and Pipeline ----
