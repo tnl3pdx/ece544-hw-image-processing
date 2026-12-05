@@ -137,6 +137,8 @@ module transform_ctrl #(
 
 
   logic g_stall;
+  logic pt_stall;
+  logic eu2pt_ready;
 
   // Handshake and Stall Assignments
 
@@ -149,8 +151,11 @@ module transform_ctrl #(
   // Output FIFO write enable is asserted when execution unit has valid data and output FIFO is ready
   assign out_fifo_wr_en = eu2ff_valid && out_fifo_ready;
 
-  // Input FIFO read enable is asserted when PT has valid data and there is no global stall
-  assign in_fifo_rd_en = ff2pt_valid && !g_stall;
+  // PT pipeline stalls on a global stall, or when the window cannot take the PT output
+  assign pt_stall = g_stall || !eu2pt_ready;
+
+  // Input FIFO read enable is asserted when PT has valid data and the pipeline is not stalled
+  assign in_fifo_rd_en = ff2pt_valid && !pt_stall;
 
   // PT valid signal is asserted when input FIFO is not empty
   assign ff2pt_valid = !in_fifo_empty;
@@ -198,7 +203,7 @@ module transform_ctrl #(
       // Clock and Reset
       .clk  (clk),
       .rst_n(rst_n),
-      .stall(g_stall),
+      .stall(pt_stall),
 
       // Data Signals
       .data_in (ff2pt_data),
@@ -231,6 +236,7 @@ module transform_ctrl #(
 
       // Valid/Ready Signals
       .data_in_valid (pt2eu_valid),
+      .data_in_ready (eu2pt_ready),
       .data_out_valid(eu2ff_valid),
 
       // Algorithm Selection
