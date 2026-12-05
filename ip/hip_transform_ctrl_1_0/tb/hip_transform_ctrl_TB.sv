@@ -14,10 +14,10 @@
 //       mirror-101 borders, row-major 3x3 kernel (tap 0 = top-left),
 //       convolution scaling as in the RTL (|acc| >> floor(log2(|sf|+1)),
 //       sign flipped when sf < 0, negative results clamp to 0),
-//       Sobel magnitude on unclamped gradients, greyscale = clamp(sum >> 8).
+//       Sobel magnitude on unclamped gradients, greyscale = clamp(sum >> 8),
+//       threshold (algorithm 2) = greyscale > THRESHOLD ? 0xFF : 0x00.
 //
-// Not covered: threshold. en_thrs only has effect together with en_gs, and
-// the 3-bit algorithm code has no greyscale+threshold option.
+// Algorithm 2 enables greyscale and threshold together, so threshold runs alone.
 
 module hip_transform_ctrl_TB;
 
@@ -227,17 +227,20 @@ module hip_transform_ctrl_TB;
     return s;
   endfunction
 
-  function automatic logic [23:0] golden_px(input int alg, input int x, input int y, input int sf);
+  function automatic logic [23:0] golden_px(input int alg, input int x, input int y, input int sf,
+                                            input int thr);
     logic [23:0] o;
     int c, s, gray, acc, gx, gy, ax, ay, mx, mn, t;
     o = '0;
     case (alg)
       0: o = img_in[y*W+x];
-      1: begin
+      1, 2: begin
+        // alg 2 is greyscale followed by threshold: greyscale > thr gives 0xFF, else 0x00
         s = 0;
         for (c = 0; c < 3; c++) s += px_at(x, y, c) * gs_w[c];
         gray = (s >= 65536) ? 255 : (s >> 8);
-        o = {gray[7:0], gray[7:0], gray[7:0]};
+        if (alg == 2) o = (gray > thr) ? 24'hFF_FF_FF : 24'h00_00_00;
+        else          o = {gray[7:0], gray[7:0], gray[7:0]};
       end
       3: begin
         for (c = 0; c < 3; c++) begin
@@ -407,10 +410,11 @@ module hip_transform_ctrl_TB;
   endtask
 
   // ---------------- One transform run ----------------
-  // alg:  0 passthrough, 1 greyscale, 3 sobel, 4 convolution
+  // alg:  0 passthrough, 1 greyscale, 2 greyscale + threshold, 3 sobel, 4 convolution
   // ksel: 0 none, 1 gaussian 16 (sf=15), 2 sharpen (sf=0)
+  // thrs: THRESHOLD register value (used by alg 2 only)
   task automatic run_case(input string name, input int alg, input int ksel, input int sf,
-                          input bit bp);
+                          input bit bp, input int thrs = 0);
     int errs, proto0, shown, n, x, y, p;
     bit irq_ok;
     logic [31:0] rd, got;
@@ -425,7 +429,7 @@ module hip_transform_ctrl_TB;
       default: kt = '{0, 0, 0, 0, 0, 0, 0, 0, 0};
     endcase
 
-    for (y = 0; y < H; y++) for (x = 0; x < W; x++) exp_px[y*W+x] = golden_px(alg, x, y, sf);
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) exp_px[y*W+x] = golden_px(alg, x, y, sf, thrs);
 
     // clear per-run observation state (core is idle here)
     for (p = 0; p < NPIX; p++) mem.delete(OUT_W + p);
@@ -436,7 +440,7 @@ module hip_transform_ctrl_TB;
     bp_en    = bp;
 
     // program registers
-    axil_write(A_THRS, 32'd0);
+    axil_write(A_THRS, 32'(thrs));
     axil_write(A_RGB, 32'(gs_w[0]) | (32'(gs_w[1]) << 8) | (32'(gs_w[2]) << 16));
     axil_write(A_WIDTH, 32'(W));
     axil_write(A_HEIGHT, 32'(H));
@@ -445,6 +449,13 @@ module hip_transform_ctrl_TB;
     if (ksel != 0) begin
       axil_write(A_KIDX, 32'd0);
       for (int i = 0; i < 9; i++) axil_write(A_KDATA, 32'(kt[i]));
+    end
+
+    // IRQ must be low before START
+    axil_read(A_IRQ, rd);
+    if (rd[0]) begin
+      $display("  [%s] IRQ set before START", name);
+      errs++;
     end
 
     // start: CTRL bit0 = START, bits 4:2 = algorithm
@@ -460,12 +471,37 @@ module hip_transform_ctrl_TB;
       $display("  [%s] timeout waiting for IRQ", name);
       errs++;
     end
+
+    // IRQ and sticky STATUS DONE must hold until cleared
+    if (irq_ok) begin
+      repeat (50) @(posedge axi_aclk);
+      axil_read(A_IRQ, rd);
+      if (!rd[0]) begin
+        $display("  [%s] IRQ dropped before clear", name);
+        errs++;
+      end
+      axil_read(A_STAT, rd);
+      if (!rd[1]) begin
+        $display("  [%s] STATUS DONE not set with IRQ", name);
+        errs++;
+      end
+    end
+
     axil_write(A_IRQ, 32'h1);  // write-1-to-clear
     repeat (300) @(posedge axi_aclk);  // let any stray transactions show up
 
     axil_read(A_STAT, rd);
     if (rd[0]) begin
       $display("  [%s] core still busy after IRQ", name);
+      errs++;
+    end
+    if (rd[1]) begin
+      $display("  [%s] STATUS DONE still set after IRQ clear", name);
+      errs++;
+    end
+    axil_read(A_IRQ, rd);
+    if (rd[0]) begin
+      $display("  [%s] IRQ still set after clear", name);
       errs++;
     end
 
@@ -525,6 +561,9 @@ module hip_transform_ctrl_TB;
     run_case("passthrough", 0, 0, 0, 1'b1);
     run_case("greyscale", 1, 0, 0, 1'b0);
     run_case("greyscale", 1, 0, 0, 1'b1);
+    run_case("threshold 128", 2, 0, 0, 1'b0, 128);
+    run_case("threshold 128", 2, 0, 0, 1'b1, 128);
+    run_case("threshold 0", 2, 0, 0, 1'b0, 0);
     run_case("sobel sf=0", 3, 0, 0, 1'b0);
     run_case("sobel sf=0", 3, 0, 0, 1'b1);
     run_case("sobel sf=3", 3, 0, 3, 1'b0);

@@ -299,19 +299,9 @@ module hip_transform_ctrl #
     assign core_busy  = transform_busy;   // ours: BUSY bit comes from the controller
     assign core_error = 1'b0;             // ours: no error source yet, always 0
 
-    // Done = falling edge of transform_busy (the controller has no done output)
-    reg busy_q;                           // ours: transform_busy from the previous clock
-    always @(posedge axi_aclk) begin
-        if (!axi_aresetn)
-            busy_q <= 1'b0;               // ours: clear on reset
-        else
-            busy_q <= transform_busy;     // ours: remember last cycle's busy
-    end
-    assign core_done = busy_q & ~transform_busy;   // ours: 1 for one cycle when busy drops
-
     // Settings from the slave into transform_ctrl
     assign start_transform = start_pulse;                              // ours: START starts a transform
-    assign en_gs           = (algorithm == 3'd1);                      // ours: algorithm 1 = greyscale
+    assign en_gs           = (algorithm == 3'd1) || (algorithm == 3'd2); // ours: 1 = greyscale; 2 = greyscale then threshold (threshold runs inside en_gs)
     assign en_thrs         = (algorithm == 3'd2);                      // ours: algorithm 2 = threshold
     assign image_width     = img_width[IMAGE_WIDTH_BITS-1:0];          // ours: low bits the controller uses
     assign image_height    = img_height[IMAGE_HEIGHT_BITS-1:0];        // ours: low bits the controller uses
@@ -361,6 +351,7 @@ module hip_transform_ctrl #
         .en_conv(en_conv),
         .en_sobel(en_sobel),
         .transform_busy(transform_busy),
+        .done_pulse(core_done),
 
         .image_width(image_width),
         .image_height(image_height),

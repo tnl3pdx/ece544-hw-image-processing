@@ -26,7 +26,7 @@
  *    0x01 PING            no args            reply [01][00]
  *    0x10 SET_THRESHOLD   1 arg  (0..255)    reply [10][status]
  *    0x11 SET_RGB         3 args (R, G, B)   reply [11][status]
- *    0x12 SET_ALGORITHM   1 arg  (0..3)      reply [12][status]
+ *    0x12 SET_ALGORITHM   1 arg  (0..4)      reply [12][status]
  *
  *  RESPONSE payload = [OPCODE][STATUS]
  *    STATUS 0x00 OK, 0x01 BAD_LENGTH, 0x02 UNKNOWN_OPCODE, 0x03 BAD_ARG,
@@ -40,8 +40,7 @@
  *    hip_store_chunk()   MicroBlaze -> FSL -> DMA S2MM -> DDR (source offset)
  *    hip_read_result()   DDR (destination offset) -> DMA MM2S -> FSL -> MicroBlaze
  *    hip_process_chunk() point-operation path: store, then read back at the
- *                        same offset. The convolution job uses separate source
- *                        and destination offsets (SRC_ADDR / DST_ADDR).
+ *                        same offset. Convolution is not on this path.
  *
  *  BUILD-TIME SWITCHES (edit these, then Clean + Build)
  *  ----------------------------------------------------
@@ -50,7 +49,7 @@
  *    HIP_DMA_ENABLE    0: DATA chunks pass through unchanged (no DMA used).
  *                      1: DATA chunks go through the DMA loop. Needs the
  *                         axidma driver in the freertos BSP.
- *    HIP_DONE_IRQ      0: the HIP done interrupt is not in the IP yet. Jobs
+ *    HIP_DONE_IRQ      0: the firmware ISR is not connected yet. Jobs
  *                         that wait for done return HW_ERROR.
  *                      1: the done interrupt is connected. Set XPAR names and
  *                         hip_done_isr() to match the packaged IP first.
@@ -126,8 +125,7 @@
 #define HIP_DONE_TIMEOUT_MS     2000u
 
 /* DDR offsets (bytes from HIP_DDR_ADDR). The point-operation path reads back
- * where it stored, so both are 0 here. The convolution job will pass SRC_ADDR
- * and DST_ADDR from the register map instead. */
+ * where it stored, so both are 0 here. */
 #define HIP_SRC_OFFSET          0x00000000U
 #define HIP_DST_OFFSET          0x00000000U
 
@@ -159,7 +157,8 @@
 #define ALGO_GREYSCALE          1u
 #define ALGO_THRESHOLD          2u
 #define ALGO_SOBEL              3u
-#define ALGO_MAX                ALGO_SOBEL
+#define ALGO_CONVOLUTION        4u
+#define ALGO_MAX                ALGO_CONVOLUTION
 
 /* -------------------------------------------------------------------------- */
 /*  Task configuration                                                        */

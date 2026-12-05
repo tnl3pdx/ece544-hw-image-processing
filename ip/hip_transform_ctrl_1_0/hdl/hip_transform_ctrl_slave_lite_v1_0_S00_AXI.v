@@ -388,9 +388,6 @@
 	assign kernel_size  = slv_reg6[3:0];      // ours: KSIZE bits 3:0
     assign kernel_scale = slv_reg7[15:0];     // ours: KSCALE bits 15:0, signed two's complement
     reg              kack;                    // ours: 1 once a coefficient has been written
-	// ours: STATUS, read only, built from live signals
-	wire [31:0] status_word = {28'd0, kack, core_error, core_done, core_busy};
-
 	// ours: IRQ latch
 	reg irq_r;                                // ours: stored interrupt flag
 	assign irq = irq_r;                       // ours
@@ -402,6 +399,9 @@
 	    else if (slv_reg_wren && (wr_idx == 4'd12) && S_AXI_WSTRB[0] && S_AXI_WDATA[0])
 	        irq_r <= 1'b0;                    // ours: writing 1 to bit 0 at 0x30 clears it
 	end
+
+	// ours: STATUS, read only; DONE is sticky and follows irq_r until cleared at 0x30
+	wire [31:0] status_word = {28'd0, kack, core_error, irq_r, core_busy};
 
 	// ours: convolution kernel storage, 25 signed 8-bit coefficients
 	reg signed [7:0] kreg [0:24];             // ours
