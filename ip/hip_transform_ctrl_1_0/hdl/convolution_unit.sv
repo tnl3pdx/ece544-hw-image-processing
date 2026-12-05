@@ -13,11 +13,13 @@ module convolution_unit #(
     parameter int NCYCLES = 3,
     // 1: take |result| before clamping (Sobel); 0: clamp negatives to 0
     parameter bit ABS_OUTPUT = 1'b0,
-    localparam ARR_LEN = KERNEL_SIZE * KERNEL_SIZE
+    localparam ARR_LEN = KERNEL_SIZE * KERNEL_SIZE,
+    // number of bits needed to represent the gradient (Sobel) output
+    localparam GRAD_BITS = COLOR_BITS + 3
 ) (
     input logic clk,
-    reset,
-    stall,
+    input logic reset,
+    input logic stall,
     // signal to read a new value into the pipeline
     input logic start,
     // input kernel
@@ -25,14 +27,16 @@ module convolution_unit #(
     // input scaling factor. factor is 1/(n+1) for positive n and 1/n for
     // negative n
     input logic signed [SCALING_BITS-1:0] scaling_factor,
-
     // input color array
     input logic [COLOR_BITS-1:0] colors[ARR_LEN-1:0],
     // output value of convolution
     output logic [COLOR_BITS-1:0] output_color,
+    // unclamped output
+    output logic [GRAD_BITS-1:0] unclamped_color,
     // high if the output is stable and ready
     output logic valid
 );
+
   // multiplication doubles the bit length
   // ARR_LEN copies of addition
   // add 1 because clog2 undercounts for powers of 2
@@ -95,10 +99,12 @@ module convolution_unit #(
         kernel_reg[i] <= '0;
       end
       output_color <= '0;
+      unclamped_color <= '0;
     end else if (!stall) begin
       valid <= 1'b0;
       if (finish_op) begin
         output_color <= total;
+        unclamped_color <= scaled_result[GRAD_BITS-1:0];
         valid <= 1'b1;
       end
 
