@@ -34,7 +34,9 @@ module convolution_unit #(
     // unclamped output
     output logic [GRAD_BITS-1:0] unclamped_color,
     // high if the output is stable and ready
-    output logic valid
+    output logic valid,
+    // high if a start would be accepted this cycle (ignores stall)
+    output logic ready
 );
 
   // multiplication doubles the bit length
@@ -51,8 +53,8 @@ module convolution_unit #(
 
   // lane i reads index i; both arrays shift by MULT_CHUNK each cycle
   logic [COLOR_BITS-1:0] colors_sh[ARR_LEN-1:0];
-  // krev_sh[j] = kernel[ARR_LEN-1-j]
-  logic signed [COLOR_BITS-1:0] krev_sh[ARR_LEN-1:0];
+  // kernel_sh[j] = kernel[j] (row-major), shifted in step with colors_sh
+  logic signed [COLOR_BITS-1:0] kernel_sh[ARR_LEN-1:0];
 
   logic signed [ACC_BITS-1:0] accumulators[MULT_CHUNK];
   logic signed [ACC_BITS-1:0] acc_sum;
@@ -87,6 +89,13 @@ module convolution_unit #(
   logic finish_op, start_op;
   assign finish_op = busy && (stage == CYCLE_BITS'(DONE_STAGE));
   assign start_op  = start && (!busy || finish_op);
+  assign ready     = !busy || finish_op;
+
+  // synthesis translate_off
+  start_accepted_busy :
+  assert property (@(posedge clk) disable iff (reset) (!stall && start && ready) |=> busy)
+  else $error("convolution_unit: accepted start did not set busy");
+  // synthesis translate_on
 
   always_comb begin
     acc_sum = '0;
@@ -109,7 +118,7 @@ module convolution_unit #(
       for (int i = 0; i < MULT_CHUNK; i++) accumulators[i] <= '0;
       for (int i = 0; i < ARR_LEN; i++) begin
         colors_sh[i] <= '0;
-        krev_sh[i]   <= '0;
+        kernel_sh[i] <= '0;
       end
       sum_reg <= '0;
       mag_reg <= '0;
@@ -137,14 +146,14 @@ module convolution_unit #(
         div_shift <= log2_floor(div_mag);
         div_neg   <= (sf_ext < 0);
         for (int i = 0; i < MULT_CHUNK; i++)
-        accumulators[i] <= signed'({1'b0, colors[i]}) * kernel[ARR_LEN-i-1];
+        accumulators[i] <= signed'({1'b0, colors[i]}) * kernel[i];
         for (int j = 0; j < ARR_LEN; j++) begin
           if (j + MULT_CHUNK < ARR_LEN) begin
             colors_sh[j] <= colors[j+MULT_CHUNK];
-            krev_sh[j]   <= kernel[ARR_LEN-1-j-MULT_CHUNK];
+            kernel_sh[j] <= kernel[j+MULT_CHUNK];
           end else begin
             colors_sh[j] <= '0;
-            krev_sh[j]   <= '0;
+            kernel_sh[j] <= '0;
           end
         end
         stage <= 1;
@@ -155,18 +164,18 @@ module convolution_unit #(
         if (stage < CYCLE_BITS'(ACC_DONE)) begin
           if (stage < CYCLE_BITS'(NCYCLES)) begin
             for (int i = 0; i < MULT_CHUNK; i++)
-            accumulators[i] <= accumulators[i] + signed'({1'b0, colors_sh[i]}) * krev_sh[i];
+            accumulators[i] <= accumulators[i] + signed'({1'b0, colors_sh[i]}) * kernel_sh[i];
           end else begin
             for (int i = 0; i < MULT_REMAINDER; i++)
-            accumulators[i] <= accumulators[i] + signed'({1'b0, colors_sh[i]}) * krev_sh[i];
+            accumulators[i] <= accumulators[i] + signed'({1'b0, colors_sh[i]}) * kernel_sh[i];
           end
           for (int j = 0; j < ARR_LEN; j++) begin
             if (j + MULT_CHUNK < ARR_LEN) begin
               colors_sh[j] <= colors_sh[j+MULT_CHUNK];
-              krev_sh[j]   <= krev_sh[j+MULT_CHUNK];
+              kernel_sh[j] <= kernel_sh[j+MULT_CHUNK];
             end else begin
               colors_sh[j] <= '0;
-              krev_sh[j]   <= '0;
+              kernel_sh[j] <= '0;
             end
           end
         end

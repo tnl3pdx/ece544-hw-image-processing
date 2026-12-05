@@ -116,11 +116,8 @@ module hip_transform_ctrl #
     // number of write or read transactions.
     localparam integer C_TRANSACTIONS_NUM = clogb2(C_M00_AXI_BURST_LEN-1);
 
-    // ours: transform constants used by the glue below (must match transform_ctrl)
-    localparam integer COLOR_BITS        = 8;
-    localparam integer COLORS            = 3;
-    localparam integer KERNEL_SIZE       = 3;
-    localparam integer SCALING_BITS      = 16;   // ours: scaling_factor width, matches KSCALE register
+    // ours: derived constants (COLOR_BITS, COLORS, KERNEL_SIZE, SCALING_BITS are module parameters above)
+    localparam integer ARR_LEN           = KERNEL_SIZE * KERNEL_SIZE;   // ours: taps used by the core (9 for KERNEL_SIZE 3)
     localparam integer PL_DATA_WIDTH     = COLOR_BITS * COLORS;
     localparam integer IMAGE_WIDTH_BITS  = $clog2(MAX_IMAGE_WIDTH + 1);
     localparam integer IMAGE_HEIGHT_BITS = $clog2(MAX_IMAGE_HEIGHT + 1);
@@ -168,30 +165,13 @@ module hip_transform_ctrl #
     wire [PL_DATA_WIDTH-1:0]     gs_scaling;
     wire [COLOR_BITS-1:0]        thrs_setpoint;
     wire [SCALING_BITS-1:0]      scaling_factor;
+    wire        en_conv;                                 // ours: convolution select (algorithm 4)
+    wire        en_sobel;                                // ours: sobel select (algorithm 3)
+    wire signed [ARR_LEN*COLOR_BITS-1:0] kernel_taps;   // ours: first ARR_LEN coefficients of kernel_flat
 
 
-    // TEMP bring-up drivers (remove once AXI control registers drive these)
-    reg [7:0] tmp_cnt;
-    always @(posedge axi_aclk) begin
-        if (!axi_aresetn) tmp_cnt <= 8'd0;
-        else              tmp_cnt <= tmp_cnt + 8'd1;
-    end
-
-    assign start_transform = tmp_cnt[7];
-    assign en_gs           = 1'b0;
-    assign en_thrs         = 1'b0;
-    assign en_conv         = tmp_cnt[6];
-    assign en_sobel        = ~tmp_cnt[6];
-    assign image_width     = 11'd640;
-    assign image_height    = 11'd480;
-    assign gs_scaling      = {PL_DATA_WIDTH{1'b0}};
-    assign thrs_setpoint   = {COLOR_BITS{1'b0}};
-    assign scaling_factor  = 16'd3;
-
-    // Identity kernel: center tap (index 4) = 1
-    wire signed [ARR_LEN*COLOR_BITS-1:0] kernel_flat = {8'd0, 8'd0, 8'd0, 8'd0, 8'd1, 8'd0, 8'd0, 8'd0, 8'd0};
-
-    assign int_done = transform_busy;
+    // Interrupt: the latched IRQ flag from the slave (cleared by writing 1 to 0x30)
+    assign int_done = irq;
 
 // Instantiation of Axi Bus Interface S00_AXI
     hip_transform_ctrl_slave_lite_v1_0_S00_AXI # (
@@ -337,7 +317,10 @@ module hip_transform_ctrl #
     assign image_height    = img_height[IMAGE_HEIGHT_BITS-1:0];        // ours: low bits the controller uses
     assign gs_scaling      = rgb[PL_DATA_WIDTH-1:0];                   // ours: RGB register as greyscale weights
     assign thrs_setpoint   = threshold;                                // ours: THRESHOLD register
-   assign scaling_factor  = kernel_scale;    // ours: full 16-bit signed KSCALE, passed straight through
+    assign scaling_factor  = kernel_scale;    // ours: full 16-bit signed KSCALE, passed straight through
+    assign en_sobel        = (algorithm == 3'd3);                      // ours: algorithm 3 = sobel
+    assign en_conv         = (algorithm == 3'd4);                      // ours: algorithm 4 = convolution
+    assign kernel_taps     = kernel_flat[ARR_LEN*COLOR_BITS-1:0];      // ours: core uses taps 0..8 (row-major 3x3)
     // ---------------- end HIP glue ----------------
 
     // ---------------- transform_ctrl (Puryfy's, not commented) ----------------
@@ -385,7 +368,7 @@ module hip_transform_ctrl #
         .thrs_setpoint(thrs_setpoint),
 
         // Kernel Inputs
-        .kernel(kernel_flat),
+        .kernel(kernel_taps),
         .scaling_factor(scaling_factor)
     );
 
