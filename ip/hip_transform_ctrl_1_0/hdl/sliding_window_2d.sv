@@ -92,7 +92,9 @@ end
 // ---------------------------------------------------------------------------
 
 // ready while there are lines left to receive and the target buffer is free
-assign data_in_ready = (int'(lines_in) < int'(image_height)) && !linebuf_full[wbuf];
+// (not full, and not being cleared this cycle)
+assign data_in_ready = (int'(lines_in) < int'(image_height)) && !linebuf_full[wbuf]
+                    && !linebuf_clear[wbuf];
 
 logic accept;
 assign accept = data_in_valid && data_in_ready;
@@ -103,7 +105,7 @@ always_comb begin
 end
 
 always_ff @(posedge clk) begin
-    if (!rst_n) begin
+    if (!rst_n || state == DONE) begin
         wbuf <= '0;
         in_x <= '0;
         lines_in <= '0;
@@ -128,6 +130,7 @@ for (genvar i=0; i<NBUF; i++) begin
         .write(linebuf_write_select[i]),
         .width(image_width),
         .read(linebuf_read_select),
+        .hold(stall),
         .wr_data(data_in),
         .rd_data(linebuf_data[i]),
         .full(linebuf_full[i]),
@@ -288,9 +291,10 @@ always_ff @(posedge clk) begin
                 window_valid <= 0;
                 linebuf_read_select <= 0;
                 counter <= 0;
-                linebuf_clear <=0;
+                // empty every buffer so the next frame starts clean
+                linebuf_clear <= '1;
                 raw_window  <=0;
-        end
+            end
         endcase
     end
 end

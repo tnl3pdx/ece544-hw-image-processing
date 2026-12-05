@@ -18,6 +18,8 @@ module line_buffer #(
     input logic rst_n,
     input logic write,
     input logic read,
+    // freezes the read side (pointer and rd_data) without rewinding it
+    input logic hold,
 
     input logic [IMAGE_WIDTH_BITS-1:0] width,
 
@@ -56,13 +58,13 @@ end
 always_ff @(posedge clk) begin
     if (!rst_n || clear || !read) begin
         rd_ptr <= '0;
-    end else if (!empty) begin
+    end else if (!empty && !hold) begin
         rd_ptr <= rd_ptr + 1'b1;
     end
 end
 
 always_ff @(posedge clk) begin
-    if (read && !empty)
+    if (read && !empty && !hold)
         rd_data <= data[rd_ptr];
 end
 
