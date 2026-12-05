@@ -71,13 +71,13 @@ module convolution_unit_golden_tb;
       .valid(valid_sb)
   );
 
-  // colors[i] pairs with kernel[ARR_LEN-1-i], matching convolution_unit
+  // colors[i] pairs with kernel[i] (row-major), matching convolution_unit
   function automatic int golden_sum(input logic signed [SCALING_BITS-1:0] sf,
                                     input logic signed [COLOR_BITS-1:0] k[ARR_LEN-1:0],
                                     input logic [COLOR_BITS-1:0] c[ARR_LEN-1:0]);
     int sum = 0;
     int divisor;
-    for (int i = 0; i < ARR_LEN; i++) sum += int'(k[i]) * int'(c[ARR_LEN-1-i]);
+    for (int i = 0; i < ARR_LEN; i++) sum += int'(k[i]) * int'(c[i]);
     // sf >= 0 divides by sf+1; sf < 0 divides by sf (negative, so the result is negated)
     divisor = (int'(sf) >= 0) ? int'(sf) + 1 : int'(sf);
     return sum / divisor;
