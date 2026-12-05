@@ -9,7 +9,7 @@
   * Greyscale and Thresholding. The input data takes the form of RGB values that then
   * get pipelined through this transform.
   *
-  * Note: threshold is only applied if greyscale is enabled
+  * Note: with greyscale off, threshold compares each channel to the setpoint
 */
 
 module pt_op_transform #(
@@ -114,8 +114,11 @@ module pt_op_transform #(
         end
         // If disabled, output data directly with valid signal
       end else begin
+        // Threshold without greyscale: each channel against the setpoint
         for (int i = 0; i < COLORS; i++) begin
-          final_reg[i] <= data_in[i*COLOR_BITS+:COLOR_BITS];
+          if (en_thrs)
+            final_reg[i] <= (data_in[i*COLOR_BITS+:COLOR_BITS] > thrs_setpoint) ? '1 : '0;
+          else final_reg[i] <= data_in[i*COLOR_BITS+:COLOR_BITS];
         end
         valid_pipeline <= {data_in_valid, 4'b0};
       end

@@ -29,6 +29,7 @@
                 output wire [15:0] kernel_scale,     // ours: KSCALE register, signed -32768..32767
 		output wire [8*25-1:0] kernel_flat,  // ours: all 25 kernel coefficients packed
 		output wire irq,                     // ours: interrupt, held until cleared at 0x30
+		output wire [31:0] pipe_ops,         // ours: OPS register at 0x34, custom pipeline select
 
         // User ports ends
         // Do not modify the ports beyond this line
@@ -127,72 +128,57 @@
 	//State machine local parameters
 	localparam Idle = 2'b00,Raddr = 2'b10,Rdata = 2'b11 ,Waddr = 2'b10,Wdata = 2'b11;
 
-	// Implement Write state machine (template, unchanged)
-	always @(posedge S_AXI_ACLK)
-	  begin
-	     if (S_AXI_ARESETN == 1'b0)
-	       begin
-	         axi_awready <= 0;
-	         axi_wready <= 0;
-	         axi_bvalid <= 0;
-	         axi_bresp <= 0;
-	         axi_awaddr <= 0;
-	         state_write <= Idle;
-	       end
-	     else
-	       begin
-	         case(state_write)
-	           Idle:
-	             begin
-	               if(S_AXI_ARESETN == 1'b1)
-	                 begin
-	                   axi_awready <= 1'b1;
-	                   axi_wready <= 1'b1;
-	                   state_write <= Waddr;
-	                 end
-	               else state_write <= state_write;
-	             end
-	           Waddr:
-	             begin
-	               if (S_AXI_AWVALID && S_AXI_AWREADY)
-	                  begin
-	                    axi_awaddr <= S_AXI_AWADDR;
-	                    if(S_AXI_WVALID)
-	                      begin
-	                        axi_awready <= 1'b1;
-	                        state_write <= Waddr;
-	                        axi_bvalid <= 1'b1;
-	                      end
-	                    else
-	                      begin
-	                        axi_awready <= 1'b0;
-	                        state_write <= Wdata;
-	                        if (S_AXI_BREADY && axi_bvalid) axi_bvalid <= 1'b0;
-	                      end
-	                  end
-	               else
-	                  begin
-	                    state_write <= state_write;
-	                    if (S_AXI_BREADY && axi_bvalid) axi_bvalid <= 1'b0;
-	                   end
-	             end
-	          Wdata:
-	             begin
-	               if (S_AXI_WVALID)
-	                 begin
-	                   state_write <= Waddr;
-	                   axi_bvalid <= 1'b1;
-	                   axi_awready <= 1'b1;
-	                 end
-	                else
-	                 begin
-	                   state_write <= state_write;
-	                   if (S_AXI_BREADY && axi_bvalid) axi_bvalid <= 1'b0;
-	                 end
-	             end
-	          endcase
+	// ours: AXI4-Lite write channel. AW and W are accepted together, the address is
+	// latched with its data beat, and slv_reg_wren fires only on that joint handshake.
+	// (Replaces the template FSM, whose WREADY never deasserted, so a write beat could
+	// land on a stale address or repeat.)
+	reg aw_en;
+	wire slv_reg_wren = axi_wready && S_AXI_WVALID && axi_awready && S_AXI_AWVALID;   // ours: one accepted write
+
+	always @(posedge S_AXI_ACLK) begin
+	    if (S_AXI_ARESETN == 1'b0) begin
+	        axi_awready <= 1'b0;
+	        aw_en       <= 1'b1;
+	    end else begin
+	        if (~axi_awready && S_AXI_AWVALID && S_AXI_WVALID && aw_en) begin
+	            axi_awready <= 1'b1;
+	            aw_en       <= 1'b0;
+	        end else if (S_AXI_BREADY && axi_bvalid) begin
+	            aw_en       <= 1'b1;
+	            axi_awready <= 1'b0;
+	        end else begin
+	            axi_awready <= 1'b0;
 	        end
-	  end
+	    end
+	end
+
+	always @(posedge S_AXI_ACLK) begin
+	    if (S_AXI_ARESETN == 1'b0)
+	        axi_awaddr <= 0;
+	    else if (~axi_awready && S_AXI_AWVALID && S_AXI_WVALID && aw_en)
+	        axi_awaddr <= S_AXI_AWADDR;
+	end
+
+	always @(posedge S_AXI_ACLK) begin
+	    if (S_AXI_ARESETN == 1'b0)
+	        axi_wready <= 1'b0;
+	    else if (~axi_wready && S_AXI_WVALID && S_AXI_AWVALID && aw_en)
+	        axi_wready <= 1'b1;
+	    else
+	        axi_wready <= 1'b0;
+	end
+
+	always @(posedge S_AXI_ACLK) begin
+	    if (S_AXI_ARESETN == 1'b0) begin
+	        axi_bvalid <= 1'b0;
+	        axi_bresp  <= 2'b0;
+	    end else if (axi_awready && S_AXI_AWVALID && ~axi_bvalid && axi_wready && S_AXI_WVALID) begin
+	        axi_bvalid <= 1'b1;
+	        axi_bresp  <= 2'b0;
+	    end else if (S_AXI_BREADY && axi_bvalid) begin
+	        axi_bvalid <= 1'b0;
+	    end
+	end
 
 	// Implement memory mapped register select and write logic generation (template)
 	always @( posedge S_AXI_ACLK )
@@ -217,9 +203,9 @@
 	      slv_reg15 <= 0;
 	    end
 	  else begin
-	    if (S_AXI_WVALID)
+	    if (slv_reg_wren)
 	      begin
-	        case ( (S_AXI_AWVALID) ? S_AXI_AWADDR[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] : axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] )
+	        case ( axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] )
 	          4'h0:
 	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
 	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
@@ -374,11 +360,10 @@
 	// Word index map (byte address / 4):
 	//   0 CTRL  1 THRESHOLD  2 RGB  3 STATUS(RO)  4 WIDTH  5 HEIGHT
 	//   6 KSIZE 7 KSCALE     8 KIDX 9 KDATA       10 unused 11 unused
-	//   12 (0x30) IRQ
-	wire       slv_reg_wren = S_AXI_WVALID;      // ours: a write data beat is present
+	//   12 (0x30) IRQ  13 (0x34) OPS
+	// ours: slv_reg_wren is defined with the write handshake above
 	// ours: word index of the current write (live address if AWVALID, else latched)
-	wire [3:0] wr_idx = S_AXI_AWVALID ? S_AXI_AWADDR[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB]
-	                                  : axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB];
+	wire [3:0] wr_idx = axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB];
 
 	// ours: START and SOFT_RESET, one-cycle pulses on a CTRL write, ignored while busy
 	reg start_r;   // ours: START flop
@@ -403,10 +388,8 @@
 	assign img_height   = slv_reg5;           // ours: HEIGHT
 	assign kernel_size  = slv_reg6[3:0];      // ours: KSIZE bits 3:0
     assign kernel_scale = slv_reg7[15:0];     // ours: KSCALE bits 15:0, signed two's complement
+    assign pipe_ops     = slv_reg13;          // ours: OPS register, word 13 (0x34), read back through the mux below
     reg              kack;                    // ours: 1 once a coefficient has been written
-	// ours: STATUS, read only, built from live signals
-	wire [31:0] status_word = {28'd0, kack, core_error, core_done, core_busy};
-
 	// ours: IRQ latch
 	reg irq_r;                                // ours: stored interrupt flag
 	assign irq = irq_r;                       // ours
@@ -418,6 +401,9 @@
 	    else if (slv_reg_wren && (wr_idx == 4'd12) && S_AXI_WSTRB[0] && S_AXI_WDATA[0])
 	        irq_r <= 1'b0;                    // ours: writing 1 to bit 0 at 0x30 clears it
 	end
+
+	// ours: STATUS, read only; DONE is sticky and follows irq_r until cleared at 0x30
+	wire [31:0] status_word = {28'd0, kack, core_error, irq_r, core_busy};
 
 	// ours: convolution kernel storage, 25 signed 8-bit coefficients
 	reg signed [7:0] kreg [0:24];             // ours
@@ -479,4 +465,6 @@
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'hF)  ? slv_reg15 : 32'd0;           // template
 	// ours: end HIP user logic
 
-	endmodule
+    // User logic ends
+
+    endmodule

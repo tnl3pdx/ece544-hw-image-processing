@@ -5,6 +5,7 @@ module execution_unit #(
     parameter int SCALING_BITS = 16,
     parameter int IMAGE_WIDTH_BITS = 11,
     parameter int IMAGE_HEIGHT_BITS = 11,
+    parameter int NUM_LANES = 7,
 
     localparam int ARR_LEN = KERNEL_SIZE * KERNEL_SIZE
 ) (
@@ -15,6 +16,7 @@ module execution_unit #(
 
     // Control Signals
     input  logic data_in_valid,
+    output logic data_in_ready,
     output logic data_out_valid,
 
     // Algorithm Selection
@@ -37,7 +39,6 @@ module execution_unit #(
   // ---- Sliding Window and Matrix Variables ----
 
   localparam int NUM_CH = 3;
-  localparam int NUM_LANES = 3;
 
   // Sobel kernels, element i pairs with colors[i] (row-major window)
   localparam logic signed [COLOR_BITS-1:0] SOBEL_GX[ARR_LEN-1:0] = '{-1, 0, 1, -2, 0, 2, -1, 0, 1};
@@ -51,77 +52,97 @@ module execution_unit #(
 
   logic window_valid;
 
+  // Registered window stage read by the lanes, valid until a lane accepts it
+  logic [ARR_LEN-1:0][DATA_WIDTH-1:0] window_q;
+  logic window_q_valid;
+
+  // Window can take a pixel this cycle, ignoring stall (no loop through stall)
+  logic window_space;
+
+  // Round-robin lane select, per-lane ready, and the window stall they drive
+  logic [NUM_LANES-1:0] rr_sel;
+  logic [NUM_LANES-1:0] cc_lane_ready;
+  logic [NUM_LANES-1:0] sb_lane_ready;
+  logic [NUM_LANES-1:0] lane_ready;
+  logic rr_ready;
+  logic win_stall;
+
   always_comb begin
-      for (int ch=0; ch<NUM_CH; ch++) begin
-          for (int i=0; i<ARR_LEN; i++) begin
-              window_array[ch][i] = window[i][(ch*COLOR_BITS)+:COLOR_BITS];
-          end
+    for (int ch = 0; ch < NUM_CH; ch++) begin
+      for (int i = 0; i < ARR_LEN; i++) begin
+        window_array[ch][i] = window_q[i][(ch*COLOR_BITS)+:COLOR_BITS];
       end
+    end
   end
 
-//window_array[ch][tap] = data_in[ch*COLOR_BITS+:COLOR_BITS];
+  //window_array[ch][tap] = data_in[ch*COLOR_BITS+:COLOR_BITS];
 
-  
+
+  // Forward the resolution widths so the window's counters match the port widths
   sliding_window_2d #(
-      .DATA_WIDTH(DATA_WIDTH)
+      .DATA_WIDTH(DATA_WIDTH),
+      .IMAGE_WIDTH_BITS(IMAGE_WIDTH_BITS),
+      .IMAGE_HEIGHT_BITS(IMAGE_HEIGHT_BITS)
   ) sw_2d (
       // Clock and Reset
       .clk,
       .rst_n,
-      .stall(stall),
+      .stall(win_stall),
 
       // Data Signals
       .data_in(data_in),
-      .window(window),
+      .window (window),
 
       // Configuration Signals
-      .image_width(image_width),
+      .image_width (image_width),
       .image_height(image_height),
 
       // Status Signals
       .data_in_valid,
-      .window_valid(window_valid),
+      .window_valid (window_valid),
       //
       // Used to check if sliding window can receive data without corruption
       // An output
-      .data_in_ready()
+      .data_in_ready(data_in_ready),
+      .data_in_space(window_space)
   );
 
   // ---- Convolution and Sobel Operator Control Signals ----
 
-  // Select Signals
-  logic [2:0] rr_sel;
+  localparam GRAD_BITS = COLOR_BITS + 3;
 
   // Round-robin control for convolution pipelines
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      rr_sel <= 3'b001;
+      rr_sel <= NUM_LANES'(1);
     end else if (!stall) begin
-      // If input is valid and the output window is valid,
-      // rotate select register to the next convolution unit(s)
-      if (window_valid) begin
-        rr_sel <= {rr_sel[1:0], rr_sel[2]};
+      // Rotate once the selected lane has accepted the window
+      if (window_q_valid && rr_ready) begin
+        rr_sel <= {rr_sel[NUM_LANES-2:0], rr_sel[NUM_LANES-1]};
       end
     end
   end
 
   // Convolution lane outputs, indexed [lane][channel]
   logic [COLOR_BITS-1:0] cc_color_output[NUM_LANES][NUM_CH];
-  logic [COLOR_BITS-1:0] sb_gx_output[NUM_LANES][NUM_CH];
-  logic [COLOR_BITS-1:0] sb_gy_output[NUM_LANES][NUM_CH];
+  logic [GRAD_BITS-1:0] sb_gx_output[NUM_LANES][NUM_CH];
+  logic [GRAD_BITS-1:0] sb_gy_output[NUM_LANES][NUM_CH];
   logic cc_valid[NUM_LANES][NUM_CH];
   logic sb_gx_valid[NUM_LANES][NUM_CH];
   logic sb_gy_valid[NUM_LANES][NUM_CH];
+  logic cc_ready[NUM_LANES][NUM_CH];
+  logic sb_gx_ready[NUM_LANES][NUM_CH];
+  logic sb_gy_ready[NUM_LANES][NUM_CH];
 
   // Start Signals
-  logic [2:0] cc_start;
-  logic [2:0] sb_start;
+  logic [NUM_LANES-1:0] cc_start;
+  logic [NUM_LANES-1:0] sb_start;
 
   // Selected per-channel results
   logic [COLOR_BITS-1:0] cc_pix[NUM_CH];
-  logic [COLOR_BITS-1:0] sb_gx_sel[NUM_CH];
-  logic [COLOR_BITS-1:0] sb_gy_sel[NUM_CH];
-  logic [COLOR_BITS-1:0] sb_mag[NUM_CH];
+  logic [GRAD_BITS-1:0] sb_gx_sel[NUM_CH];
+  logic [GRAD_BITS-1:0] sb_gy_sel[NUM_CH];
+  logic [GRAD_BITS-1:0] sb_mag[NUM_CH];
   logic mag_valid[NUM_CH];
 
   logic cc_lane_done, sb_lane_done;
@@ -146,7 +167,8 @@ module execution_unit #(
             .scaling_factor(scaling_factor),
             .colors(window_array[gen_ch]),
             .output_color(cc_color_output[gen_lane][gen_ch]),
-            .valid(cc_valid[gen_lane][gen_ch])
+            .valid(cc_valid[gen_lane][gen_ch]),
+            .ready(cc_ready[gen_lane][gen_ch])
         );
       end
     end
@@ -169,8 +191,9 @@ module execution_unit #(
             .kernel(SOBEL_GX),
             .scaling_factor(scaling_factor),
             .colors(window_array[gen_ch]),
-            .output_color(sb_gx_output[gen_lane][gen_ch]),
-            .valid(sb_gx_valid[gen_lane][gen_ch])
+            .unclamped_color(sb_gx_output[gen_lane][gen_ch]),
+            .valid(sb_gx_valid[gen_lane][gen_ch]),
+            .ready(sb_gx_ready[gen_lane][gen_ch])
         );
         convolution_unit #(
             .COLOR_BITS  (COLOR_BITS),
@@ -185,8 +208,9 @@ module execution_unit #(
             .kernel(SOBEL_GY),
             .scaling_factor(scaling_factor),
             .colors(window_array[gen_ch]),
-            .output_color(sb_gy_output[gen_lane][gen_ch]),
-            .valid(sb_gy_valid[gen_lane][gen_ch])
+            .unclamped_color(sb_gy_output[gen_lane][gen_ch]),
+            .valid(sb_gy_valid[gen_lane][gen_ch]),
+            .ready(sb_gy_ready[gen_lane][gen_ch])
         );
       end
     end
@@ -214,16 +238,57 @@ module execution_unit #(
 
   assign sb_mag_pixel_valid = mag_valid[0] && mag_valid[1] && mag_valid[2];
 
+  // A lane is ready when all of its units are; the active mode selects which units matter
+  always_comb begin
+    for (int ln = 0; ln < NUM_LANES; ln++) begin
+      cc_lane_ready[ln] = 1'b1;
+      sb_lane_ready[ln] = 1'b1;
+      for (int ch = 0; ch < NUM_CH; ch++) begin
+        cc_lane_ready[ln] &= cc_ready[ln][ch];
+        sb_lane_ready[ln] &= sb_gx_ready[ln][ch] && sb_gy_ready[ln][ch];
+      end
+    end
+  end
+
+  // Passthrough never starts a lane, so it is always ready
+  always_comb begin
+    if (en_conv) lane_ready = cc_lane_ready;
+    else if (en_sobel) lane_ready = sb_lane_ready;
+    else lane_ready = '1;
+  end
+
+  assign rr_ready  = |(rr_sel & lane_ready);
+  assign win_stall = stall || (window_q_valid && !rr_ready);
+
+  // Window stage: loads when the sliding window advances, and empties when a lane accepts it
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      window_q_valid <= 1'b0;
+    end else begin
+      if (window_q_valid && rr_ready && !stall) window_q_valid <= 1'b0;
+      if (window_valid && !win_stall) begin
+        window_q_valid <= 1'b1;
+        window_q <= window;
+      end
+    end
+  end
+
+  // synthesis translate_off
+  busy_start_holds_window :
+  assert property (@(posedge clk) disable iff (!rst_n) (((cc_start | sb_start) & ~lane_ready) != '0) |-> win_stall)
+  else $error("execution_unit: start to busy lane did not hold window");
+  // synthesis translate_on
+
   // Convolution Units Start Mux
   always_comb begin
-    cc_start = 3'b000;
-    sb_start = 3'b000;
+    cc_start = '0;
+    sb_start = '0;
 
-    for (int mux_i = 0; mux_i < 3; mux_i++) begin
+    for (int mux_i = 0; mux_i < NUM_LANES; mux_i++) begin
       if (en_conv) begin
-        cc_start[mux_i] = rr_sel[mux_i] ? window_valid : 1'b0;
+        cc_start[mux_i] = rr_sel[mux_i] ? window_q_valid : 1'b0;
       end else if (en_sobel) begin
-        sb_start[mux_i] = rr_sel[mux_i] ? window_valid : 1'b0;
+        sb_start[mux_i] = rr_sel[mux_i] ? window_q_valid : 1'b0;
       end
     end
   end
@@ -276,7 +341,9 @@ module execution_unit #(
     end else if (en_sobel) begin
       data_out_valid = sb_mag_pixel_valid;
     end else begin
-      data_out_valid = data_in_valid;
+      // Passthrough outputs only the pixels the window accepts, so an output
+      // write always matches an accepted input (no duplicate on stall)
+      data_out_valid = data_in_valid && window_space;
     end
   end
 

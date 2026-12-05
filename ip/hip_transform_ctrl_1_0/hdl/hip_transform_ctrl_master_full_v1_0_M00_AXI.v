@@ -199,8 +199,6 @@
     RDATA = 2'b11; // This state initializes read data transactions
                     // once the data are read
 
-    //reg [1:0] w_flow_state;
-    //reg [1:0] r_flow_state;
     reg [1:0] state_write;
     reg [1:0] state_read;
 

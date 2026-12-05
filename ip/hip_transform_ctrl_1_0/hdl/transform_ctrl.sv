@@ -44,12 +44,15 @@ module transform_ctrl #(
     input logic r_done,
 
     // -----  Transform Control Signals -----
-    input  logic start_transform,
-    input  logic en_gs,
-    input  logic en_thrs,
-    input  logic en_conv,
-    input  logic en_sobel,
+    input logic start_transform,
+    input logic en_gs,
+    input logic en_thrs,
+    input logic en_conv,
+    input logic en_sobel,
+    input logic en_gs_post,  // Point stage after the spatial stage; ignored with en_conv
+    input logic en_thrs_post,
     output logic transform_busy,
+    output logic done_pulse,
 
     // -----  Transform Parameter Signals -----
 
@@ -85,6 +88,8 @@ module transform_ctrl #(
   logic [AXI_DATA_WIDTH-1:0] in_addr, out_addr;  // byte offsets
   logic [PIXEL_BITS-1:0] total_pixels, in_remaining, out_remaining;
   logic [PIXEL_BITS-1:0] in_burst_beats, out_burst_beats;  // 1..AXI_BEATS
+  logic [PIXEL_BITS-1:0] in_burst_q, out_burst_q;  // registered copies, valid when *_fresh is set
+  logic in_fresh, out_fresh;
   logic [10:0] in_beats_to_4k, out_beats_to_4k;  // 1..1024
 
   assign in_beats_to_4k  = 11'd1024 - in_addr[11:2];
@@ -101,8 +106,14 @@ module transform_ctrl #(
     if (out_burst_beats > out_beats_to_4k) out_burst_beats = out_beats_to_4k;
   end
 
+  always_ff @(posedge clk) begin
+    in_burst_q  <= in_burst_beats;
+    out_burst_q <= out_burst_beats;
+  end
+
   // Configuration Registers
   logic en_gs_reg, en_thrs_reg, en_conv_reg, en_sobel_reg;
+  logic en_gs_post_reg, en_thrs_post_reg;
   logic [PL_DATA_WIDTH-1:0] gs_scaling_reg;
   logic [COLOR_BITS-1:0] thrs_setpoint_reg;
   logic [IMAGE_WIDTH_BITS-1:0] image_width_reg;
@@ -124,6 +135,8 @@ module transform_ctrl #(
   logic pt2eu_valid;
   logic [PL_DATA_WIDTH-1:0] eu2ff_data;
   logic [PL_DATA_WIDTH-1:0] ff2out_data;
+  logic [PL_DATA_WIDTH-1:0] post2ff_data;
+  logic post2ff_valid;
 
   // Handshake and Stall signals
   logic in_fifo_rd_en;
@@ -137,20 +150,25 @@ module transform_ctrl #(
 
 
   logic g_stall;
+  logic pt_stall;
+  logic eu2pt_ready;
 
   // Handshake and Stall Assignments
 
   // Output FIFO is ready if not full
   assign out_fifo_ready = !out_fifo_full;
 
-  // Global stall if execution unit has valid data but output FIFO is not ready
-  assign g_stall = eu2ff_valid && !out_fifo_ready;
+  // Global stall when the output FIFO is full; freezes every stage
+  assign g_stall = !out_fifo_ready;
 
-  // Output FIFO write enable is asserted when execution unit has valid data and output FIFO is ready
-  assign out_fifo_wr_en = eu2ff_valid && out_fifo_ready;
+  // Output FIFO write enable is asserted when the post stage has valid data and output FIFO is ready
+  assign out_fifo_wr_en = post2ff_valid && out_fifo_ready;
 
-  // Input FIFO read enable is asserted when PT has valid data and there is no global stall
-  assign in_fifo_rd_en = ff2pt_valid && !g_stall;
+  // PT pipeline stalls on a global stall, or when the window cannot take the PT output
+  assign pt_stall = g_stall || !eu2pt_ready;
+
+  // Input FIFO read enable is asserted when PT has valid data and the pipeline is not stalled
+  assign in_fifo_rd_en = ff2pt_valid && !pt_stall;
 
   // PT valid signal is asserted when input FIFO is not empty
   assign ff2pt_valid = !in_fifo_empty;
@@ -164,6 +182,12 @@ module transform_ctrl #(
 
   // Asserted when either input or output state machine is not idle
   assign transform_busy = (input_state != IDLE) || (output_state != IDLE);
+
+  // One-clock pulse after both state machines have reached DONE (last write response received)
+  always_ff @(posedge clk) begin
+    if (!rst_n) done_pulse <= 1'b0;
+    else done_pulse <= (input_state == DONE) && (output_state == DONE);
+  end
   assign w_data_bus = {{(AXI_DATA_WIDTH - PL_DATA_WIDTH) {1'b0}}, ff2out_data};
 
   //---- FIFOs and Pipeline ----
@@ -198,7 +222,7 @@ module transform_ctrl #(
       // Clock and Reset
       .clk  (clk),
       .rst_n(rst_n),
-      .stall(g_stall),
+      .stall(pt_stall),
 
       // Data Signals
       .data_in (ff2pt_data),
@@ -231,6 +255,7 @@ module transform_ctrl #(
 
       // Valid/Ready Signals
       .data_in_valid (pt2eu_valid),
+      .data_in_ready (eu2pt_ready),
       .data_out_valid(eu2ff_valid),
 
       // Algorithm Selection
@@ -250,6 +275,31 @@ module transform_ctrl #(
       .scaling_factor(scaling_factor_reg)
   );
 
+  pt_op_transform #(
+      .COLORS(COLORS),
+      .COLOR_BITS(COLOR_BITS)
+  ) post_op_inst (
+      // Clock and Reset
+      .clk  (clk),
+      .rst_n(rst_n),
+      .stall(g_stall),
+
+      // Data Signals
+      .data_in (eu2ff_data),
+      .data_out(post2ff_data),
+
+      // Control Signals
+      .data_in_valid (eu2ff_valid),
+      .data_out_valid(post2ff_valid),
+
+      .en_gs  (en_gs_post_reg),
+      .en_thrs(en_thrs_post_reg),
+
+      // Greyscale and Threshold
+      .gs_scaling(gs_scaling_reg),
+      .thrs_setpoint(thrs_setpoint_reg)
+  );
+
   fifo_param #(
       .DATA_WIDTH(PL_DATA_WIDTH),
       .FIFO_DEPTH(OUT_FIFO_DEPTH)
@@ -263,7 +313,7 @@ module transform_ctrl #(
       .rd_en(w_slv_ready),
 
       // Data In and Out
-      .data_in (eu2ff_data),
+      .data_in (post2ff_data),
       .data_out(ff2out_data),
 
       // Status Signals
@@ -295,6 +345,8 @@ module transform_ctrl #(
       en_thrs_reg <= 1'b0;
       en_conv_reg <= 1'b0;
       en_sobel_reg <= 1'b0;
+      en_gs_post_reg <= 1'b0;
+      en_thrs_post_reg <= 1'b0;
       scaling_factor_reg <= '0;
       for (int i = 0; i < ARR_LEN; i++) begin
         kernel_reg[i] <= '0;
@@ -305,6 +357,7 @@ module transform_ctrl #(
       started_r <= 1'b0;
       pending_r <= 1'b0;
       all_issued <= 1'b0;
+      in_fresh <= 1'b0;
       image_width_reg <= '0;
       image_height_reg <= '0;
     end else begin
@@ -319,6 +372,9 @@ module transform_ctrl #(
             thrs_setpoint_reg <= thrs_setpoint;
             en_gs_reg <= en_gs;
             en_thrs_reg <= en_thrs;
+            // Post point stage is off when convolution is selected
+            en_gs_post_reg <= en_gs_post && !en_conv;
+            en_thrs_post_reg <= en_thrs_post && !en_conv;
             image_width_reg <= image_width;
             image_height_reg <= image_height;
 
@@ -346,20 +402,24 @@ module transform_ctrl #(
           started_r  <= 1'b0;
           pending_r  <= 1'b0;
           all_issued <= 1'b0;
+          in_fresh   <= 1'b0;
         end
         ISSUE: begin
           // Done Condition: when row target reached and no reads are ongoing
+          // in_burst_q is valid only when in_fresh is set (one cycle after any address change)
+          in_fresh <= 1'b1;
           if (all_issued && started_r == 1'b0) begin
             input_state <= DONE;
-          end else if (!started_r) begin
+          end else if (!started_r && in_fresh) begin
             // Calculate starting address for AXI Read
             r_offset_bus <= in_addr;
 
             // Calculate burst count for AXI Read
-            r_count_bus  <= TRANSACTION_WIDTH'(in_burst_beats - 1);
-            in_addr      <= in_addr + (AXI_DATA_WIDTH'(in_burst_beats) << 2);
-            in_remaining <= in_remaining - in_burst_beats;
-            all_issued   <= (in_remaining == in_burst_beats);
+            r_count_bus  <= TRANSACTION_WIDTH'(in_burst_q - 1);
+            in_addr      <= in_addr + (AXI_DATA_WIDTH'(in_burst_q) << 2);
+            in_remaining <= in_remaining - in_burst_q;
+            all_issued   <= (in_remaining == in_burst_q);
+            in_fresh     <= 1'b0;
 
             // Initiate started and pending flag:
             // started_r is for status of AXI Read, and pending_r is for pulsing AXI read start
@@ -395,6 +455,7 @@ module transform_ctrl #(
       output_state <= IDLE;
       out_addr <= '0;
       out_remaining <= '0;
+      out_fresh <= 1'b0;
       started_w <= 1'b0;
       pending_w <= 1'b0;
       all_collected <= 1'b0;
@@ -411,20 +472,23 @@ module transform_ctrl #(
           started_w <= 1'b0;
           pending_w <= 1'b0;
           all_collected <= 1'b0;
+          out_fresh <= 1'b0;
         end
         COLLECT: begin
-          // Done Condition
+          // out_burst_q is valid only when out_fresh is set (one cycle after any address change)
+          out_fresh <= 1'b1;
           if (all_collected && !started_w) begin
             output_state <= DONE;
-          end else if (!started_w) begin
+          end else if (!started_w && out_fresh) begin
             // Calculate starting address for AXI Write (offset by IMAGE_OFFSET)
             w_offset_bus  <= out_addr;
 
             // Calculate burst count for AXI Write
-            w_count_bus   <= TRANSACTION_WIDTH'(out_burst_beats - 1);
-            out_addr      <= out_addr + (AXI_DATA_WIDTH'(out_burst_beats) << 2);
-            out_remaining <= out_remaining - out_burst_beats;
-            all_collected <= (out_remaining == out_burst_beats);
+            w_count_bus   <= TRANSACTION_WIDTH'(out_burst_q - 1);
+            out_addr      <= out_addr + (AXI_DATA_WIDTH'(out_burst_q) << 2);
+            out_remaining <= out_remaining - out_burst_q;
+            all_collected <= (out_remaining == out_burst_q);
+            out_fresh     <= 1'b0;
 
             // Initiate started and pending flag:
             // started_w is for status of AXI Write, and pending_w is for pulsing AXI Write start

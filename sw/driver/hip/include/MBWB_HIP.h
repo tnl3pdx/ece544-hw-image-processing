@@ -33,8 +33,8 @@ extern "C" {
 #define MBWB_HIP_REG_KERNEL_SCALE  0x1CU
 #define MBWB_HIP_REG_KERNEL_INDEX  0x20U
 #define MBWB_HIP_REG_KERNEL_DATA   0x24U
-#define MBWB_HIP_REG_SRC_ADDR      0x28U
-#define MBWB_HIP_REG_DST_ADDR      0x2CU
+#define MBWB_HIP_REG_IRQ           0x30U   /* bit0 latched done, write 1 to clear */
+#define MBWB_HIP_REG_OPS           0x34U   /* custom pipeline select, see MBWB_HIP_OPS_* */
 
 /* -------------------------------------------------------------------------- */
 /*  Bit fields                                                                */
@@ -44,19 +44,23 @@ extern "C" {
 #define MBWB_HIP_CTRL_SOFT_RESET   (1U << 1)
 #define MBWB_HIP_CTRL_ALGO_SHIFT   2U
 #define MBWB_HIP_CTRL_ALGO_MASK    (0x7U << MBWB_HIP_CTRL_ALGO_SHIFT)
-#define MBWB_HIP_CTRL_MODE_SHIFT   5U
-#define MBWB_HIP_CTRL_MODE_MASK    (0x7U << MBWB_HIP_CTRL_MODE_SHIFT)
 
 #define MBWB_HIP_STATUS_BUSY       (1U << 0)
 #define MBWB_HIP_STATUS_DONE       (1U << 1)
 #define MBWB_HIP_STATUS_ERROR      (1U << 2)
 #define MBWB_HIP_STATUS_KERNEL_ACK (1U << 3)
 
-#define MBWB_HIP_KERNEL_MAX        25U      /* 5x5 */
+#define MBWB_HIP_IRQ_PENDING       (1U << 0)
 
-/* MODE values */
-#define MBWB_HIP_MODE_POINT_STREAM 0U       /* point operations through the stream */
-#define MBWB_HIP_MODE_CONV_JOB     1U       /* convolution: DDR source to DDR destination */
+#define MBWB_HIP_OPS_CUSTOM        (1U << 31)  /* 1 = OPS pipeline, 0 = CTRL.ALGORITHM preset */
+#define MBWB_HIP_OPS_PRE_GREY      (1U << 0)
+#define MBWB_HIP_OPS_PRE_THRESH    (1U << 1)
+#define MBWB_HIP_OPS_SPATIAL_SHIFT 2U
+#define MBWB_HIP_OPS_SPATIAL_MASK  (0x3U << MBWB_HIP_OPS_SPATIAL_SHIFT)
+#define MBWB_HIP_OPS_POST_GREY     (1U << 4)
+#define MBWB_HIP_OPS_POST_THRESH   (1U << 5)
+
+#define MBWB_HIP_KERNEL_MAX        25U      /* 5x5 storage; only 3x3 is convolved */
 
 /* -------------------------------------------------------------------------- */
 /*  Return codes                                                              */
@@ -73,11 +77,27 @@ extern "C" {
 
 typedef enum {
     MBWB_HIP_ALGO_PASSTHROUGH = 0,
-    MBWB_HIP_ALGO_GREYSCALE   = 1,   /* reserved: passes data through for now */
-    MBWB_HIP_ALGO_THRESHOLD   = 2,
-    MBWB_HIP_ALGO_SOBEL       = 3,   /* reserved */
-    MBWB_HIP_ALGO_CONVOLUTION = 4    /* reserved */
+    MBWB_HIP_ALGO_GREYSCALE   = 1,   /* greyscale */
+    MBWB_HIP_ALGO_THRESHOLD   = 2,   /* greyscale, then threshold at THRESHOLD */
+    MBWB_HIP_ALGO_SOBEL       = 3,   /* Sobel edge magnitude */
+    MBWB_HIP_ALGO_CONVOLUTION = 4    /* 3x3 convolution */
 } MBWB_HIP_Algo_t;
+
+/* Spatial stage of a custom pipeline; at most one is active. */
+typedef enum {
+    MBWB_HIP_SPATIAL_NONE        = 0,
+    MBWB_HIP_SPATIAL_SOBEL       = 1,
+    MBWB_HIP_SPATIAL_CONVOLUTION = 2
+} MBWB_HIP_Spatial_t;
+
+/* Custom pipeline: point stage, spatial stage, point stage (see MBWB_HIP_SetPipeline). */
+typedef struct {
+    u8                 pre_grey;     /* greyscale before the spatial stage */
+    u8                 pre_thresh;   /* threshold before the spatial stage; per channel without greyscale */
+    MBWB_HIP_Spatial_t spatial;
+    u8                 post_grey;    /* greyscale after the spatial stage; not allowed with convolution */
+    u8                 post_thresh;  /* threshold after the spatial stage; not allowed with convolution */
+} MBWB_HIP_Pipeline_t;
 
 /* Settings used by the firmware (matches uart_app.c's hip_settings_t). */
 typedef struct {
@@ -102,10 +122,18 @@ int  MBWB_HIP_IsBusy(void);
 int  MBWB_HIP_WaitNotBusy(u32 max_polls);
 
 /* -------------------------------------------------------------------------- */
+/*  Interrupt                                                                 */
+/* -------------------------------------------------------------------------- */
+
+int  MBWB_HIP_IsIrqPending(void);
+void MBWB_HIP_ClearIrq(void);
+
+/* -------------------------------------------------------------------------- */
 /*  Control                                                                   */
 /* -------------------------------------------------------------------------- */
 
 int  MBWB_HIP_SetAlgorithm(MBWB_HIP_Algo_t algorithm);
+int  MBWB_HIP_SetPipeline(const MBWB_HIP_Pipeline_t *p);
 int  MBWB_HIP_Start(void);
 int  MBWB_HIP_SoftReset(void);
 
@@ -131,22 +159,11 @@ void MBWB_HIP_GetImageSize(u32 *width, u32 *height);
 /*  Convolution kernel                                                        */
 /* -------------------------------------------------------------------------- */
 
-int  MBWB_HIP_SetKernelSize(u32 n);     /* accepts 1, 3, 5 */
+int  MBWB_HIP_SetKernelSize(u32 n);     /* accepts 3 only */
 u32  MBWB_HIP_GetKernelSize(void);
-int  MBWB_HIP_SetKernelScale(u32 shift); /* 0..7 */
-u32  MBWB_HIP_GetKernelScale(void);
+int  MBWB_HIP_SetKernelScale(u32 shift); /* 0..7; stores 2^shift - 1 */
+u32  MBWB_HIP_GetKernelScale(void);     /* returns shift, or 0xFFFFFFFF if not driver-written */
 int  MBWB_HIP_LoadKernel(const s8 *coeffs, u32 count);
-
-/* -------------------------------------------------------------------------- */
-/*  Job (DDR) registers                                                       */
-/* -------------------------------------------------------------------------- */
-
-int  MBWB_HIP_SetMode(u32 mode);
-u32  MBWB_HIP_GetMode(void);
-int  MBWB_HIP_SetSrcAddr(u32 byte_offset);
-u32  MBWB_HIP_GetSrcAddr(void);
-int  MBWB_HIP_SetDstAddr(u32 byte_offset);
-u32  MBWB_HIP_GetDstAddr(void);
 
 #ifdef __cplusplus
 }
