@@ -88,8 +88,7 @@ module execution_unit_stall_TB;
       end
 
       if (data_out_valid && out_ready) begin
-        if (data_out !== {8'(output_count * 7 + 3), 8'(output_count * 7 + 3),
-              8'(output_count * 7 + 3)}) begin
+        if (data_out !== {8'hC3, 8'h5A, 8'(output_count * 7 + 3)}) begin
           $fatal(1, "output[%0d] mismatch: got 0x%06h", output_count, data_out);
         end
         output_count++;

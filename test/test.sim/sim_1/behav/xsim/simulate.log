@@ -1,0 +1,4 @@
+Time resolution is 1 ps
+coverage (ABS=0 output): zero=1068 mid=559 saturated=380
+PASS: 2007 transactions matched golden model in both ABS modes
+$finish called at time : 281040 ns : File "/home/truet/Docs/ece544/finalproj/ip/hip_transform_ctrl_1_0/tb/convolution_unit_golden_tb.sv" Line 219
