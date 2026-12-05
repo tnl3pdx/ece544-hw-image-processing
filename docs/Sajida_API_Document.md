@@ -99,6 +99,7 @@ Used by the firmware or by test code to read and write the HIP control registers
 | 0x20 | KERNEL_INDEX | R/W | 4:0 |
 | 0x24 | KERNEL_DATA | R/W | 7:0, signed. Index advances after each write. |
 | 0x30 | IRQ | R/W1C | 0 PENDING. Set when a transform finishes. Write 1 to clear. |
+| 0x34 | OPS | R/W | 31 CUSTOM (1 = use bits 5:0, 0 = CTRL.ALGORITHM preset). 0 PRE_GREY, 1 PRE_THRESH, 3:2 SPATIAL (0 none, 1 Sobel, 2 convolution, 3 reserved), 4 POST_GREY, 5 POST_THRESH. 30:6 reserved (write 0). |
 
 START and SOFT_RESET read back as 0. Writes to START, SOFT_RESET, and KERNEL_DATA are ignored while BUSY is set.
 
@@ -113,7 +114,8 @@ START and SOFT_RESET read back as 0. Writes to START, SOFT_RESET, and KERNEL_DAT
 | `MBWB_HIP_WaitNotBusy(max_polls)` | Poll until not busy | OK or ERR_TIMEOUT |
 | `MBWB_HIP_IsIrqPending()` | Read IRQ bit 0 | 1 or 0 |
 | `MBWB_HIP_ClearIrq()` | Write 1 to IRQ bit 0 to clear it | none |
-| `MBWB_HIP_SetAlgorithm(algo)` | Set ALGORITHM, 0 to 4. Writes only the ALGORITHM field. | OK, ERR_ARG, ERR_BUSY |
+| `MBWB_HIP_SetAlgorithm(algo)` | Set ALGORITHM, 0 to 4, and clear OPS (CUSTOM = 0) so the preset is used. | OK, ERR_ARG, ERR_BUSY |
+| `MBWB_HIP_SetPipeline(&p)` | Set OPS from `MBWB_HIP_Pipeline_t`: pre greyscale and threshold, one spatial stage (none, Sobel, convolution), post greyscale and threshold. | OK, ERR_ARG (NULL, spatial 3, or convolution with a post stage), ERR_BUSY |
 | `MBWB_HIP_Start()` | Set START, keep algorithm | OK or ERR_BUSY |
 | `MBWB_HIP_SoftReset()` | Set SOFT_RESET, keep algorithm | OK or ERR_BUSY |
 | `MBWB_HIP_SetThreshold(t)` | Set THRESHOLD | OK or ERR_BUSY |
@@ -142,7 +144,7 @@ These points describe what software observes when it reads and writes the contro
 - KERNEL_DATA reads return the coefficient at the current KERNEL_INDEX, sign-extended to 32 bits. Reading does not change the index.
 - STATUS reads return BUSY, ERROR, and KERNEL_ACK live. DONE follows IRQ bit 0, so it stays set until the IRQ is cleared. A write to offset 0x0C is accepted on the bus but does not change what is read back.
 - IRQ (0x30) bit 0 is set by the controller when a transform finishes and stays set until software writes 1 to bit 0. START does not clear it. Writing 0 has no effect.
-- Offsets 0x34 to 0x3C are not part of the map. Do not use them. They are storage left by the template and return whatever was last written there.
+- Offsets 0x38 to 0x3C are not part of the map. Do not use them. They are storage left by the template and return whatever was last written there.
 
 The transform controller's DDR transfers (AXI4 master, bursts) are not part of this interface and are documented separately by the transform controller owner.
 
@@ -158,6 +160,10 @@ The transform controller's DDR transfers (AXI4 master, bursts) are not part of t
 ### 3.5 Limits and notes
 
 - `MBWB_HIP_LoadKernel` depends on KERNEL_ACK, which is a placeholder in the current slave logic. Its behaviour may change.
+- With CUSTOM set, the pipeline runs pre point stage, then spatial stage, then post point stage. Convolution excludes the spatial Sobel stage and disables the post stage.
+- Threshold without greyscale compares each R, G, B channel separately.
+- SPATIAL value 3 is reserved. The hardware treats it as none, and the driver rejects it.
+- `MBWB_HIP_ReadSettings` reports the last CTRL.ALGORITHM preset. While CUSTOM is set, that value does not describe the pipeline.
 - ALGORITHM writes are not blocked while BUSY in the current slave logic. The driver checks BUSY before writing them.
 - Algorithm 2 enables greyscale and threshold together, so threshold works without selecting algorithm 1. Output is 0x00 or 0xFF per channel. RGB holds the greyscale weights, so set them before use.
 - `MBWB_HIP_SetKernelSize` accepts 3 only. The hardware stores up to 25 coefficients, but only the 3x3 kernel is convolved.

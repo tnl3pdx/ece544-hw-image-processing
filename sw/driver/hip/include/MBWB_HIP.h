@@ -34,6 +34,7 @@ extern "C" {
 #define MBWB_HIP_REG_KERNEL_INDEX  0x20U
 #define MBWB_HIP_REG_KERNEL_DATA   0x24U
 #define MBWB_HIP_REG_IRQ           0x30U   /* bit0 latched done, write 1 to clear */
+#define MBWB_HIP_REG_OPS           0x34U   /* custom pipeline select, see MBWB_HIP_OPS_* */
 
 /* -------------------------------------------------------------------------- */
 /*  Bit fields                                                                */
@@ -50,6 +51,14 @@ extern "C" {
 #define MBWB_HIP_STATUS_KERNEL_ACK (1U << 3)
 
 #define MBWB_HIP_IRQ_PENDING       (1U << 0)
+
+#define MBWB_HIP_OPS_CUSTOM        (1U << 31)  /* 1 = OPS pipeline, 0 = CTRL.ALGORITHM preset */
+#define MBWB_HIP_OPS_PRE_GREY      (1U << 0)
+#define MBWB_HIP_OPS_PRE_THRESH    (1U << 1)
+#define MBWB_HIP_OPS_SPATIAL_SHIFT 2U
+#define MBWB_HIP_OPS_SPATIAL_MASK  (0x3U << MBWB_HIP_OPS_SPATIAL_SHIFT)
+#define MBWB_HIP_OPS_POST_GREY     (1U << 4)
+#define MBWB_HIP_OPS_POST_THRESH   (1U << 5)
 
 #define MBWB_HIP_KERNEL_MAX        25U      /* 5x5 storage; only 3x3 is convolved */
 
@@ -73,6 +82,22 @@ typedef enum {
     MBWB_HIP_ALGO_SOBEL       = 3,   /* Sobel edge magnitude */
     MBWB_HIP_ALGO_CONVOLUTION = 4    /* 3x3 convolution */
 } MBWB_HIP_Algo_t;
+
+/* Spatial stage of a custom pipeline; at most one is active. */
+typedef enum {
+    MBWB_HIP_SPATIAL_NONE        = 0,
+    MBWB_HIP_SPATIAL_SOBEL       = 1,
+    MBWB_HIP_SPATIAL_CONVOLUTION = 2
+} MBWB_HIP_Spatial_t;
+
+/* Custom pipeline: point stage, spatial stage, point stage (see MBWB_HIP_SetPipeline). */
+typedef struct {
+    u8                 pre_grey;     /* greyscale before the spatial stage */
+    u8                 pre_thresh;   /* threshold before the spatial stage; per channel without greyscale */
+    MBWB_HIP_Spatial_t spatial;
+    u8                 post_grey;    /* greyscale after the spatial stage; not allowed with convolution */
+    u8                 post_thresh;  /* threshold after the spatial stage; not allowed with convolution */
+} MBWB_HIP_Pipeline_t;
 
 /* Settings used by the firmware (matches uart_app.c's hip_settings_t). */
 typedef struct {
@@ -108,6 +133,7 @@ void MBWB_HIP_ClearIrq(void);
 /* -------------------------------------------------------------------------- */
 
 int  MBWB_HIP_SetAlgorithm(MBWB_HIP_Algo_t algorithm);
+int  MBWB_HIP_SetPipeline(const MBWB_HIP_Pipeline_t *p);
 int  MBWB_HIP_Start(void);
 int  MBWB_HIP_SoftReset(void);
 

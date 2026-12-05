@@ -44,11 +44,13 @@ module transform_ctrl #(
     input logic r_done,
 
     // -----  Transform Control Signals -----
-    input  logic start_transform,
-    input  logic en_gs,
-    input  logic en_thrs,
-    input  logic en_conv,
-    input  logic en_sobel,
+    input logic start_transform,
+    input logic en_gs,
+    input logic en_thrs,
+    input logic en_conv,
+    input logic en_sobel,
+    input logic en_gs_post,  // Point stage after the spatial stage; ignored with en_conv
+    input logic en_thrs_post,
     output logic transform_busy,
     output logic done_pulse,
 
@@ -104,6 +106,7 @@ module transform_ctrl #(
 
   // Configuration Registers
   logic en_gs_reg, en_thrs_reg, en_conv_reg, en_sobel_reg;
+  logic en_gs_post_reg, en_thrs_post_reg;
   logic [PL_DATA_WIDTH-1:0] gs_scaling_reg;
   logic [COLOR_BITS-1:0] thrs_setpoint_reg;
   logic [IMAGE_WIDTH_BITS-1:0] image_width_reg;
@@ -125,6 +128,8 @@ module transform_ctrl #(
   logic pt2eu_valid;
   logic [PL_DATA_WIDTH-1:0] eu2ff_data;
   logic [PL_DATA_WIDTH-1:0] ff2out_data;
+  logic [PL_DATA_WIDTH-1:0] post2ff_data;
+  logic post2ff_valid;
 
   // Handshake and Stall signals
   logic in_fifo_rd_en;
@@ -146,11 +151,11 @@ module transform_ctrl #(
   // Output FIFO is ready if not full
   assign out_fifo_ready = !out_fifo_full;
 
-  // Global stall if execution unit has valid data but output FIFO is not ready
-  assign g_stall = eu2ff_valid && !out_fifo_ready;
+  // Global stall when the output FIFO is full; freezes every stage
+  assign g_stall = !out_fifo_ready;
 
-  // Output FIFO write enable is asserted when execution unit has valid data and output FIFO is ready
-  assign out_fifo_wr_en = eu2ff_valid && out_fifo_ready;
+  // Output FIFO write enable is asserted when the post stage has valid data and output FIFO is ready
+  assign out_fifo_wr_en = post2ff_valid && out_fifo_ready;
 
   // PT pipeline stalls on a global stall, or when the window cannot take the PT output
   assign pt_stall = g_stall || !eu2pt_ready;
@@ -263,6 +268,31 @@ module transform_ctrl #(
       .scaling_factor(scaling_factor_reg)
   );
 
+  pt_op_transform #(
+      .COLORS(COLORS),
+      .COLOR_BITS(COLOR_BITS)
+  ) post_op_inst (
+      // Clock and Reset
+      .clk  (clk),
+      .rst_n(rst_n),
+      .stall(g_stall),
+
+      // Data Signals
+      .data_in (eu2ff_data),
+      .data_out(post2ff_data),
+
+      // Control Signals
+      .data_in_valid (eu2ff_valid),
+      .data_out_valid(post2ff_valid),
+
+      .en_gs  (en_gs_post_reg),
+      .en_thrs(en_thrs_post_reg),
+
+      // Greyscale and Threshold
+      .gs_scaling(gs_scaling_reg),
+      .thrs_setpoint(thrs_setpoint_reg)
+  );
+
   fifo_param #(
       .DATA_WIDTH(PL_DATA_WIDTH),
       .FIFO_DEPTH(OUT_FIFO_DEPTH)
@@ -276,7 +306,7 @@ module transform_ctrl #(
       .rd_en(w_slv_ready),
 
       // Data In and Out
-      .data_in (eu2ff_data),
+      .data_in (post2ff_data),
       .data_out(ff2out_data),
 
       // Status Signals
@@ -308,6 +338,8 @@ module transform_ctrl #(
       en_thrs_reg <= 1'b0;
       en_conv_reg <= 1'b0;
       en_sobel_reg <= 1'b0;
+      en_gs_post_reg <= 1'b0;
+      en_thrs_post_reg <= 1'b0;
       scaling_factor_reg <= '0;
       for (int i = 0; i < ARR_LEN; i++) begin
         kernel_reg[i] <= '0;
@@ -332,6 +364,9 @@ module transform_ctrl #(
             thrs_setpoint_reg <= thrs_setpoint;
             en_gs_reg <= en_gs;
             en_thrs_reg <= en_thrs;
+            // Post point stage is off when convolution is selected
+            en_gs_post_reg <= en_gs_post && !en_conv;
+            en_thrs_post_reg <= en_thrs_post && !en_conv;
             image_width_reg <= image_width;
             image_height_reg <= image_height;
 
