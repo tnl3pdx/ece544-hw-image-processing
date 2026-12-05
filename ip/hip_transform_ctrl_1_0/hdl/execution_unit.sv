@@ -5,7 +5,7 @@ module execution_unit #(
     parameter int SCALING_BITS = 16,
     parameter int IMAGE_WIDTH_BITS = 11,
     parameter int IMAGE_HEIGHT_BITS = 11,
-    parameter int NUM_LANES = 5,
+    parameter int NUM_LANES = 7,
 
     localparam int ARR_LEN = KERNEL_SIZE * KERNEL_SIZE
 ) (
@@ -52,6 +52,10 @@ module execution_unit #(
 
   logic window_valid;
 
+  // Registered window stage read by the lanes, valid until a lane accepts it
+  logic [ARR_LEN-1:0][DATA_WIDTH-1:0] window_q;
+  logic window_q_valid;
+
   // Window can take a pixel this cycle, ignoring stall (no loop through stall)
   logic window_space;
 
@@ -66,7 +70,7 @@ module execution_unit #(
   always_comb begin
     for (int ch = 0; ch < NUM_CH; ch++) begin
       for (int i = 0; i < ARR_LEN; i++) begin
-        window_array[ch][i] = window[i][(ch*COLOR_BITS)+:COLOR_BITS];
+        window_array[ch][i] = window_q[i][(ch*COLOR_BITS)+:COLOR_BITS];
       end
     end
   end
@@ -113,7 +117,7 @@ module execution_unit #(
       rr_sel <= NUM_LANES'(1);
     end else if (!stall) begin
       // Rotate once the selected lane has accepted the window
-      if (window_valid && rr_ready) begin
+      if (window_q_valid && rr_ready) begin
         rr_sel <= {rr_sel[NUM_LANES-2:0], rr_sel[NUM_LANES-1]};
       end
     end
@@ -254,7 +258,20 @@ module execution_unit #(
   end
 
   assign rr_ready  = |(rr_sel & lane_ready);
-  assign win_stall = stall || (window_valid && !rr_ready);
+  assign win_stall = stall || (window_q_valid && !rr_ready);
+
+  // Window stage: loads when the sliding window advances, and empties when a lane accepts it
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      window_q_valid <= 1'b0;
+    end else begin
+      if (window_q_valid && rr_ready && !stall) window_q_valid <= 1'b0;
+      if (window_valid && !win_stall) begin
+        window_q_valid <= 1'b1;
+        window_q <= window;
+      end
+    end
+  end
 
   // synthesis translate_off
   busy_start_holds_window :
@@ -269,9 +286,9 @@ module execution_unit #(
 
     for (int mux_i = 0; mux_i < NUM_LANES; mux_i++) begin
       if (en_conv) begin
-        cc_start[mux_i] = rr_sel[mux_i] ? window_valid : 1'b0;
+        cc_start[mux_i] = rr_sel[mux_i] ? window_q_valid : 1'b0;
       end else if (en_sobel) begin
-        sb_start[mux_i] = rr_sel[mux_i] ? window_valid : 1'b0;
+        sb_start[mux_i] = rr_sel[mux_i] ? window_q_valid : 1'b0;
       end
     end
   end

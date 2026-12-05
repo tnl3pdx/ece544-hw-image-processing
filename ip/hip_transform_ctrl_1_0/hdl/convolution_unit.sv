@@ -44,8 +44,8 @@ module convolution_unit #(
   // add 1 because clog2 undercounts for powers of 2
   localparam ACC_BITS = 2 * COLOR_BITS + $clog2(ARR_LEN + 1);
 
-  // +1 for the bonus remainder cycle, +2 for the sum and magnitude stages
-  localparam CYCLE_BITS = $clog2(NCYCLES + 4);
+  // +1 bonus remainder cycle, +2 operand/product stages, +2 sum/magnitude stages
+  localparam CYCLE_BITS = $clog2(NCYCLES + 6);
 
   // how many multiplications we do per cycle
   localparam MULT_CHUNK = ARR_LEN / NCYCLES;
@@ -56,9 +56,16 @@ module convolution_unit #(
   // kernel_sh[j] = kernel[j] (row-major), shifted in step with colors_sh
   logic signed [COLOR_BITS-1:0] kernel_sh[ARR_LEN-1:0];
 
-  logic signed [ACC_BITS-1:0] accumulators[MULT_CHUNK];
+  // operand registers feed the multiplier directly so the DSP inputs have no mux
+  logic [COLOR_BITS-1:0] op_color[MULT_CHUNK];
+  logic signed [COLOR_BITS-1:0] op_kernel[MULT_CHUNK];
+
+  // products are registered before accumulation so each multiply maps to a DSP
+  localparam PROD_BITS = 2 * COLOR_BITS + 1;
+  (* use_dsp = "yes" *) logic signed [PROD_BITS-1:0] products[MULT_CHUNK];
+  (* use_dsp = "yes" *) logic signed [ACC_BITS-1:0] accumulators[MULT_CHUNK];
   logic signed [ACC_BITS-1:0] acc_sum;
-  logic signed [ACC_BITS-1:0] sum_reg;
+  (* use_dsp = "no" *) logic signed [ACC_BITS-1:0] sum_reg;
   logic [ACC_BITS-1:0] abs_sum;
   logic [ACC_BITS-1:0] mag_reg;
   logic neg_reg;
@@ -81,8 +88,8 @@ module convolution_unit #(
 
   logic busy;
   logic [CYCLE_BITS-1:0] stage;
-  // stage at which the accumulators hold the full sum
-  localparam int ACC_DONE   = (MULT_REMAINDER == 0) ? NCYCLES : NCYCLES + 1;
+  // stage at which the accumulators hold the full sum (last product is added one stage earlier)
+  localparam int ACC_DONE   = (MULT_REMAINDER == 0) ? NCYCLES + 2 : NCYCLES + 3;
   // stage at which the clamped output is registered
   localparam int DONE_STAGE = ACC_DONE + 2;
 
@@ -115,7 +122,12 @@ module convolution_unit #(
       busy  <= 0;
       valid <= 0;
       stage <= 0;
-      for (int i = 0; i < MULT_CHUNK; i++) accumulators[i] <= '0;
+      for (int i = 0; i < MULT_CHUNK; i++) begin
+        accumulators[i] <= '0;
+        products[i] <= '0;
+        op_color[i] <= '0;
+        op_kernel[i] <= '0;
+      end
       for (int i = 0; i < ARR_LEN; i++) begin
         colors_sh[i] <= '0;
         kernel_sh[i] <= '0;
@@ -145,8 +157,12 @@ module convolution_unit #(
       if (start_op) begin
         div_shift <= log2_floor(div_mag);
         div_neg   <= (sf_ext < 0);
-        for (int i = 0; i < MULT_CHUNK; i++)
-        accumulators[i] <= signed'({1'b0, colors[i]}) * kernel[i];
+        for (int i = 0; i < MULT_CHUNK; i++) begin
+          accumulators[i] <= '0;
+          products[i] <= '0;
+          op_color[i] <= colors[i];
+          op_kernel[i] <= kernel[i];
+        end
         for (int j = 0; j < ARR_LEN; j++) begin
           if (j + MULT_CHUNK < ARR_LEN) begin
             colors_sh[j] <= colors[j+MULT_CHUNK];
@@ -161,13 +177,26 @@ module convolution_unit #(
       end else if (finish_op) begin
         busy <= 1'b0;
       end else if (busy) begin
+        // stage s adds chunk s-2, multiplies chunk s-1 from op, and loads op with chunk s
         if (stage < CYCLE_BITS'(ACC_DONE)) begin
-          if (stage < CYCLE_BITS'(NCYCLES)) begin
-            for (int i = 0; i < MULT_CHUNK; i++)
-            accumulators[i] <= accumulators[i] + signed'({1'b0, colors_sh[i]}) * kernel_sh[i];
+          if (stage <= CYCLE_BITS'(NCYCLES + 1)) begin
+            for (int i = 0; i < MULT_CHUNK; i++) accumulators[i] <= accumulators[i] + products[i];
           end else begin
             for (int i = 0; i < MULT_REMAINDER; i++)
-            accumulators[i] <= accumulators[i] + signed'({1'b0, colors_sh[i]}) * kernel_sh[i];
+            accumulators[i] <= accumulators[i] + products[i];
+          end
+        end
+        if (stage < CYCLE_BITS'(ACC_DONE - 1)) begin
+          if (stage <= CYCLE_BITS'(NCYCLES)) begin
+            for (int i = 0; i < MULT_CHUNK; i++)
+            products[i] <= signed'({1'b0, op_color[i]}) * op_kernel[i];
+          end else begin
+            for (int i = 0; i < MULT_REMAINDER; i++)
+            products[i] <= signed'({1'b0, op_color[i]}) * op_kernel[i];
+          end
+          for (int i = 0; i < MULT_CHUNK; i++) begin
+            op_color[i]  <= colors_sh[i];
+            op_kernel[i] <= kernel_sh[i];
           end
           for (int j = 0; j < ARR_LEN; j++) begin
             if (j + MULT_CHUNK < ARR_LEN) begin
