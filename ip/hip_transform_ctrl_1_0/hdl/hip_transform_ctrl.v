@@ -154,6 +154,7 @@ module hip_transform_ctrl #
     wire [15:0] kernel_scale;                 // ours: KSCALE, 16 bits signed
     wire [8*25-1:0] kernel_flat;
     wire        irq;
+    wire [31:0] pipe_ops;                     // ours: OPS register (0x34)
 
     // ours: transform_ctrl wires driven by the glue
     wire start_transform;
@@ -167,6 +168,8 @@ module hip_transform_ctrl #
     wire [SCALING_BITS-1:0]      scaling_factor;
     wire        en_conv;                                 // ours: convolution select (algorithm 4)
     wire        en_sobel;                                // ours: sobel select (algorithm 3)
+    wire        en_gs_post;                              // ours: greyscale after the spatial stage
+    wire        en_thrs_post;                            // ours: threshold after the spatial stage
     wire signed [ARR_LEN*COLOR_BITS-1:0] kernel_taps;   // ours: first ARR_LEN coefficients of kernel_flat
 
 
@@ -213,7 +216,8 @@ module hip_transform_ctrl #
         .kernel_size(kernel_size),
         .kernel_scale(kernel_scale),
         .kernel_flat(kernel_flat),
-        .irq(irq)
+        .irq(irq),
+        .pipe_ops(pipe_ops)
     );
 
     // Instantiation of Axi Bus Interface M00_AXI
@@ -301,15 +305,22 @@ module hip_transform_ctrl #
 
     // Settings from the slave into transform_ctrl
     assign start_transform = start_pulse;                              // ours: START starts a transform
-    assign en_gs           = (algorithm == 3'd1) || (algorithm == 3'd2); // ours: 1 = greyscale; 2 = greyscale then threshold (threshold runs inside en_gs)
-    assign en_thrs         = (algorithm == 3'd2);                      // ours: algorithm 2 = threshold
+    // ours: OPS bit 31 selects the custom pipeline; otherwise CTRL.ALGORITHM is the preset
+    wire        pipe_custom = pipe_ops[31];
+    wire [1:0]  spatial     = pipe_custom ? pipe_ops[3:2] :
+                              (algorithm == 3'd3) ? 2'd1 :
+                              (algorithm == 3'd4) ? 2'd2 : 2'd0;   // ours: 0 none, 1 sobel, 2 convolution, 3 none
+    assign en_gs           = pipe_custom ? pipe_ops[0] : (algorithm == 3'd1) || (algorithm == 3'd2); // ours: greyscale before the spatial stage
+    assign en_thrs         = pipe_custom ? pipe_ops[1] : (algorithm == 3'd2);                       // ours: threshold before the spatial stage
     assign image_width     = img_width[IMAGE_WIDTH_BITS-1:0];          // ours: low bits the controller uses
     assign image_height    = img_height[IMAGE_HEIGHT_BITS-1:0];        // ours: low bits the controller uses
     assign gs_scaling      = rgb[PL_DATA_WIDTH-1:0];                   // ours: RGB register as greyscale weights
     assign thrs_setpoint   = threshold;                                // ours: THRESHOLD register
     assign scaling_factor  = kernel_scale;    // ours: full 16-bit signed KSCALE, passed straight through
-    assign en_sobel        = (algorithm == 3'd3);                      // ours: algorithm 3 = sobel
-    assign en_conv         = (algorithm == 3'd4);                      // ours: algorithm 4 = convolution
+    assign en_sobel        = (spatial == 2'd1);                        // ours: sobel select
+    assign en_conv         = (spatial == 2'd2);                        // ours: convolution select, excludes sobel
+    assign en_gs_post      = pipe_custom & pipe_ops[4];                // ours: custom only; ignored with convolution
+    assign en_thrs_post    = pipe_custom & pipe_ops[5];                // ours: custom only; ignored with convolution
     assign kernel_taps     = kernel_flat[ARR_LEN*COLOR_BITS-1:0];      // ours: core uses taps 0..8 (row-major 3x3)
     // ---------------- end HIP glue ----------------
 
@@ -350,6 +361,8 @@ module hip_transform_ctrl #
         .en_thrs(en_thrs),
         .en_conv(en_conv),
         .en_sobel(en_sobel),
+        .en_gs_post(en_gs_post),
+        .en_thrs_post(en_thrs_post),
         .transform_busy(transform_busy),
         .done_pulse(core_done),
 

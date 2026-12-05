@@ -72,9 +72,34 @@ int MBWB_HIP_SetAlgorithm(MBWB_HIP_Algo_t algorithm)
     if (MBWB_HIP_IsBusy()) {
         return MBWB_HIP_ERR_BUSY;
     }
+    /* A preset replaces any custom pipeline, so OPS is cleared (CUSTOM = 0). */
+    MBWB_HIP_WriteReg(MBWB_HIP_REG_OPS, 0U);
     /* CTRL bits 7:5 are reserved, so only the ALGORITHM field is written. */
     MBWB_HIP_WriteReg(MBWB_HIP_REG_CTRL,
                       ((u32)algorithm << MBWB_HIP_CTRL_ALGO_SHIFT) & MBWB_HIP_CTRL_ALGO_MASK);
+    return MBWB_HIP_OK;
+}
+
+int MBWB_HIP_SetPipeline(const MBWB_HIP_Pipeline_t *p)
+{
+    u32 ops = MBWB_HIP_OPS_CUSTOM;
+
+    if (p == NULL || (u32)p->spatial > (u32)MBWB_HIP_SPATIAL_CONVOLUTION) {
+        return MBWB_HIP_ERR_ARG;
+    }
+    /* Convolution excludes the post point stage (the hardware gates it off). */
+    if (p->spatial == MBWB_HIP_SPATIAL_CONVOLUTION && (p->post_grey || p->post_thresh)) {
+        return MBWB_HIP_ERR_ARG;
+    }
+    if (MBWB_HIP_IsBusy()) {
+        return MBWB_HIP_ERR_BUSY;
+    }
+    if (p->pre_grey)   { ops |= MBWB_HIP_OPS_PRE_GREY; }
+    if (p->pre_thresh) { ops |= MBWB_HIP_OPS_PRE_THRESH; }
+    ops |= ((u32)p->spatial << MBWB_HIP_OPS_SPATIAL_SHIFT) & MBWB_HIP_OPS_SPATIAL_MASK;
+    if (p->post_grey)   { ops |= MBWB_HIP_OPS_POST_GREY; }
+    if (p->post_thresh) { ops |= MBWB_HIP_OPS_POST_THRESH; }
+    MBWB_HIP_WriteReg(MBWB_HIP_REG_OPS, ops);
     return MBWB_HIP_OK;
 }
 

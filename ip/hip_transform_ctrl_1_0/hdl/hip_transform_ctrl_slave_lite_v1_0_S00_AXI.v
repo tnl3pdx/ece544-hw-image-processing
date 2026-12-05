@@ -29,6 +29,7 @@
                 output wire [15:0] kernel_scale,     // ours: KSCALE register, signed -32768..32767
 		output wire [8*25-1:0] kernel_flat,  // ours: all 25 kernel coefficients packed
 		output wire irq,                     // ours: interrupt, held until cleared at 0x30
+		output wire [31:0] pipe_ops,         // ours: OPS register at 0x34, custom pipeline select
 
         // User ports ends
         // Do not modify the ports beyond this line
@@ -359,7 +360,7 @@
 	// Word index map (byte address / 4):
 	//   0 CTRL  1 THRESHOLD  2 RGB  3 STATUS(RO)  4 WIDTH  5 HEIGHT
 	//   6 KSIZE 7 KSCALE     8 KIDX 9 KDATA       10 unused 11 unused
-	//   12 (0x30) IRQ
+	//   12 (0x30) IRQ  13 (0x34) OPS
 	// ours: slv_reg_wren is defined with the write handshake above
 	// ours: word index of the current write (live address if AWVALID, else latched)
 	wire [3:0] wr_idx = axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB];
@@ -387,6 +388,7 @@
 	assign img_height   = slv_reg5;           // ours: HEIGHT
 	assign kernel_size  = slv_reg6[3:0];      // ours: KSIZE bits 3:0
     assign kernel_scale = slv_reg7[15:0];     // ours: KSCALE bits 15:0, signed two's complement
+    assign pipe_ops     = slv_reg13;          // ours: OPS register, word 13 (0x34), read back through the mux below
     reg              kack;                    // ours: 1 once a coefficient has been written
 	// ours: IRQ latch
 	reg irq_r;                                // ours: stored interrupt flag

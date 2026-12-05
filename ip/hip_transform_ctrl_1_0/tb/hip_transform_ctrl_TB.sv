@@ -11,13 +11,15 @@
 //   - every output word is written exactly once, and nothing else is written
 //   - WLAST / RLAST agree with AWLEN / ARLEN
 //   - output pixels match a 2D golden model:
+//       pre point stage -> spatial stage -> post point stage,
 //       mirror-101 borders, row-major 3x3 kernel (tap 0 = top-left),
 //       convolution scaling as in the RTL (|acc| >> floor(log2(|sf|+1)),
 //       sign flipped when sf < 0, negative results clamp to 0),
 //       Sobel magnitude on unclamped gradients, greyscale = clamp(sum >> 8),
-//       threshold (algorithm 2) = greyscale > THRESHOLD ? 0xFF : 0x00.
+//       threshold = value > THRESHOLD ? 0xFF : 0x00 (per channel without greyscale).
 //
-// Algorithm 2 enables greyscale and threshold together, so threshold runs alone.
+// Presets (CTRL.ALGORITHM) map to pipelines; custom pipelines use the OPS register (0x34).
+// The post point stage is off when convolution is selected.
 
 module hip_transform_ctrl_TB;
 
@@ -42,6 +44,7 @@ module hip_transform_ctrl_TB;
   localparam logic [ 5:0] A_KIDX   = 6'h20;
   localparam logic [ 5:0] A_KDATA  = 6'h24;
   localparam logic [ 5:0] A_IRQ    = 6'h30;
+  localparam logic [ 5:0] A_OPS    = 6'h34;
 
   // ---------------- Clock and reset ----------------
   logic axi_aclk = 1'b0;
@@ -185,6 +188,9 @@ module hip_transform_ctrl_TB;
   int SGX[0:8] = '{-1, 0, 1, -2, 0, 2, -1, 0, 1};
   int SGY[0:8] = '{-1, -2, -1, 0, 0, 0, 1, 2, 1};
 
+  // Pipeline under test (set by run_pipe): pre point stage, spatial stage, post point stage
+  int g_pre_gs, g_pre_thr, g_spat, g_post_gs, g_post_thr, g_thr;
+
   // ---------------- Golden functions ----------------
   // log2 of the divisor the RTL uses: floor(log2(sf+1)) for sf >= 0, floor(log2(-sf)) for sf < 0
   function automatic int sh_of(input int sf);
@@ -212,11 +218,34 @@ module hip_transform_ctrl_TB;
     else return i;
   endfunction
 
+  // Point stage on one pixel: greyscale (clamp(sum >> 8)) then threshold, or threshold alone per channel
+  function automatic logic [23:0] point_px(input int gs, input int thr_en, input int thr,
+                                           input logic [23:0] v);
+    logic [23:0] o;
+    int c, s, gray;
+    o = v;
+    if (gs) begin
+      s = 0;
+      for (c = 0; c < 3; c++) s += int'(v[8*c+:8]) * gs_w[c];
+      gray = (s >= 65536) ? 255 : (s >> 8);
+      o = {gray[7:0], gray[7:0], gray[7:0]};
+      if (thr_en) o = (gray > thr) ? 24'hFF_FF_FF : 24'h00_00_00;
+    end else if (thr_en) begin
+      for (c = 0; c < 3; c++) o[8*c+:8] = (int'(v[8*c+:8]) > thr) ? 8'hFF : 8'h00;
+    end
+    return o;
+  endfunction
+
+  // Pre-stage output at (x, y), mirror-101 addressed
+  function automatic logic [23:0] pre_px(input int x, input int y);
+    return point_px(g_pre_gs, g_pre_thr, g_thr, img_in[mirror(y, H)*W+mirror(x, W)]);
+  endfunction
+
+  // Channel c of the pre-stage output at (x, y), the spatial stage input
   function automatic int px_at(input int x, input int y, input int c);
-    int xm, ym;
-    xm = mirror(x, W);
-    ym = mirror(y, H);
-    return int'(img_in[ym*W+xm][8*c+:8]);
+    logic [23:0] v;
+    v = pre_px(x, y);
+    return int'(v[8*c+:8]);
   endfunction
 
   function automatic int win_sum(input int x, input int y, input int c, input int k[0:8]);
@@ -227,22 +256,13 @@ module hip_transform_ctrl_TB;
     return s;
   endfunction
 
-  function automatic logic [23:0] golden_px(input int alg, input int x, input int y, input int sf,
-                                            input int thr);
+  // Full pipeline output at (x, y): pre point stage -> spatial stage -> post point stage
+  function automatic logic [23:0] golden_px(input int x, input int y, input int sf);
     logic [23:0] o;
-    int c, s, gray, acc, gx, gy, ax, ay, mx, mn, t;
+    int c, acc, gx, gy, ax, ay, mx, mn, t;
     o = '0;
-    case (alg)
-      0: o = img_in[y*W+x];
-      1, 2: begin
-        // alg 2 is greyscale followed by threshold: greyscale > thr gives 0xFF, else 0x00
-        s = 0;
-        for (c = 0; c < 3; c++) s += px_at(x, y, c) * gs_w[c];
-        gray = (s >= 65536) ? 255 : (s >> 8);
-        if (alg == 2) o = (gray > thr) ? 24'hFF_FF_FF : 24'h00_00_00;
-        else          o = {gray[7:0], gray[7:0], gray[7:0]};
-      end
-      3: begin
+    case (g_spat)
+      1: begin
         for (c = 0; c < 3; c++) begin
           gx = scale_mag(win_sum(x, y, c, SGX), sf);
           gy = scale_mag(win_sum(x, y, c, SGY), sf);
@@ -254,15 +274,22 @@ module hip_transform_ctrl_TB;
           o[8*c+:8] = (t > 255) ? 8'd255 : t[7:0];
         end
       end
-      4: begin
+      2: begin
         for (c = 0; c < 3; c++) begin
           acc = scale_mag(win_sum(x, y, c, kt), sf);
           o[8*c+:8] = (acc < 0) ? 8'd0 : (acc > 255) ? 8'd255 : acc[7:0];
         end
       end
-      default: o = '0;
+      default: o = pre_px(x, y);
     endcase
-    return o;
+    return point_px(g_post_gs, g_post_thr, g_thr, o);
+  endfunction
+
+  // OPS register value for a custom pipeline (bit 31 = custom)
+  function automatic logic [31:0] ops_of(input int pre_gs, input int pre_thr, input int spat,
+                                         input int post_gs, input int post_thr);
+    return 32'h8000_0000 | 32'(pre_gs) | (32'(pre_thr) << 1) | (32'(spat) << 2) |
+           (32'(post_gs) << 4) | (32'(post_thr) << 5);
   endfunction
 
   // ---------------- AXI-Lite master tasks ----------------
@@ -410,18 +437,35 @@ module hip_transform_ctrl_TB;
   endtask
 
   // ---------------- One transform run ----------------
-  // alg:  0 passthrough, 1 greyscale, 2 greyscale + threshold, 3 sobel, 4 convolution
+  // alg:  0 passthrough, 1 greyscale, 2 greyscale + threshold, 3 sobel, 4 convolution (CTRL preset)
   // ksel: 0 none, 1 gaussian 16 (sf=15), 2 sharpen (sf=0)
-  // thrs: THRESHOLD register value (used by alg 2 only)
+  // thrs: THRESHOLD register value
   task automatic run_case(input string name, input int alg, input int ksel, input int sf,
                           input bit bp, input int thrs = 0);
+    run_pipe(name, 32'd0, alg, (alg == 1 || alg == 2), (alg == 2),
+             (alg == 3) ? 1 : (alg == 4) ? 2 : 0, 0, 0, ksel, sf, bp, thrs);
+  endtask
+
+  // ops = 0 uses the CTRL preset (alg); otherwise ops is the OPS register value.
+  // spat: 0 none, 1 sobel, 2 convolution. The post point stage is off with convolution.
+  task automatic run_pipe(input string name, input logic [31:0] ops, input int alg,
+                          input int pre_gs, input int pre_thr, input int spat, input int post_gs,
+                          input int post_thr, input int ksel, input int sf, input bit bp,
+                          input int thrs);
     int errs, proto0, shown, n, x, y, p;
     bit irq_ok;
     logic [31:0] rd, got;
 
-    errs   = 0;
-    shown  = 0;
-    proto0 = proto_errs;
+    errs       = 0;
+    shown      = 0;
+    proto0     = proto_errs;
+
+    g_pre_gs   = pre_gs;
+    g_pre_thr  = pre_thr;
+    g_spat     = spat;
+    g_post_gs  = (spat == 2) ? 0 : post_gs;
+    g_post_thr = (spat == 2) ? 0 : post_thr;
+    g_thr      = thrs;
 
     case (ksel)
       1:       kt = '{1, 2, 1, 2, 4, 2, 1, 2, 1};
@@ -429,7 +473,7 @@ module hip_transform_ctrl_TB;
       default: kt = '{0, 0, 0, 0, 0, 0, 0, 0, 0};
     endcase
 
-    for (y = 0; y < H; y++) for (x = 0; x < W; x++) exp_px[y*W+x] = golden_px(alg, x, y, sf, thrs);
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) exp_px[y*W+x] = golden_px(x, y, sf);
 
     // clear per-run observation state (core is idle here)
     for (p = 0; p < NPIX; p++) mem.delete(OUT_W + p);
@@ -446,6 +490,7 @@ module hip_transform_ctrl_TB;
     axil_write(A_HEIGHT, 32'(H));
     axil_write(A_KSIZE, 32'd3);
     axil_write(A_KSCALE, 32'(sf));
+    axil_write(A_OPS, ops);
     if (ksel != 0) begin
       axil_write(A_KIDX, 32'd0);
       for (int i = 0; i < 9; i++) axil_write(A_KDATA, 32'(kt[i]));
@@ -572,8 +617,25 @@ module hip_transform_ctrl_TB;
     run_case("conv sharpen sf=0", 4, 2, 0, 1'b0);
     run_case("conv sharpen sf=0", 4, 2, 0, 1'b1);
 
+    // custom pipelines: pre point, spatial (conv exclusive), post point
+    run_pipe("pre thr only", ops_of(0, 1, 0, 0, 0), 0, 0, 1, 0, 0, 0, 0, 0, 1'b0, 128);
+    run_pipe("pre grey+thr, conv", ops_of(1, 1, 2, 0, 0), 0, 1, 1, 2, 0, 0, 1, 15, 1'b0, 128);
+    run_pipe("pre grey, sobel", ops_of(1, 0, 1, 0, 0), 0, 1, 0, 1, 0, 0, 0, 3, 1'b1, 0);
+    run_pipe("sobel, post thr", ops_of(0, 0, 1, 0, 1), 0, 0, 0, 1, 0, 1, 0, 0, 1'b0, 128);
+    run_pipe("sobel, post grey+thr", ops_of(0, 0, 1, 1, 1), 0, 0, 0, 1, 1, 1, 0, 0, 1'b1, 128);
+    run_pipe("conv, post requested (ignored)", ops_of(0, 0, 2, 1, 1), 0, 0, 0, 2, 1, 1, 2, 0, 1'b0,
+             128);
+    run_pipe("pre grey, sobel, post thr", ops_of(1, 0, 1, 0, 1), 0, 1, 0, 1, 0, 1, 0, 0, 1'b0, 128);
+    run_pipe("pre grey+thr, sobel, post grey", ops_of(1, 1, 1, 1, 0), 0, 1, 1, 1, 1, 0, 0, 0, 1'b0,
+             100);
+    run_pipe("pre thr, conv gauss", ops_of(0, 1, 2, 0, 0), 0, 0, 1, 2, 0, 0, 1, 15, 1'b0, 100);
+    run_pipe("pre grey, post thr", ops_of(1, 0, 0, 0, 1), 0, 1, 0, 0, 0, 1, 0, 0, 1'b0, 128);
+    run_case("greyscale after custom", 1, 0, 0, 1'b0);
+
     load_image(64, 48);
     run_case("conv gauss 64x48", 4, 1, 15, 1'b1);
+    run_pipe("64x48 pre thr, sobel, post grey", ops_of(0, 1, 1, 1, 0), 0, 0, 1, 1, 1, 0, 0, 0, 1'b1,
+             90);
 
     $display("RESULT: %s (total errors=%0d, protocol errors=%0d)",
              (total_errs == 0 && proto_errs == 0) ? "PASS" : "FAIL", total_errs, proto_errs);
