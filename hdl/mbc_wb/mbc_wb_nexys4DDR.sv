@@ -82,7 +82,6 @@ module mbc_wb_nexys4DDR (
   // Clock and Reset logic - active‑low reset)
   // ------------------------------------------------------------
   wire sysclk;  // 100MHz in this configuration
-  wire vgaclk;  // 25MHz in this configuration
   wire refclk;  // 200MHz in this configuration
   wire locked;  // PLL locked from clock generator
   wire m_wb_reset;  // Wishbone bus reset from AXI/Wishbone bus bridge
@@ -95,8 +94,7 @@ module mbc_wb_nexys4DDR (
   // ------------------------------------------------------------
   clk_wiz_0 u_clkgen (
       .clk_out1(sysclk),      // 100MHz for CPU, AXI, and WB
-      .clk_out2(vgaclk),      // 25MHz for 640 x 480 x 60Hz
-      .clk_out3(refclk),      // 200 MHz for DDR
+      .clk_out2(refclk),      // 200 MHz for DDR
       .resetn  (CPU_RESETN),
       .locked  (locked),
       .clk_in1 (CLK100MHZ)
@@ -180,23 +178,6 @@ module mbc_wb_nexys4DDR (
       // UARTLite connections
       .uart_rtl_0_rxd(UART_TXD_IN),  // FT2232 output, FPGA input
       .uart_rtl_0_txd(UART_RXD_OUT), // FT2232 input, FPGA output
-
-      // Wishbone bus connections
-      .m_wb_ack_0(m_wb_ack),
-      .m_wb_adr_0(m_wb_adr),
-      .m_wb_cyc_0(m_wb_cyc),
-      .m_wb_dat_r_0(m_wb_dat_r),
-      .m_wb_dat_w_0(m_wb_dat_w),
-      .m_wb_err_0(m_wb_err),
-      .m_wb_reset_0(m_wb_reset),
-      .m_wb_sel_0(m_wb_sel),
-      .m_wb_stall_0(m_wb_stall),
-      .m_wb_stb_0(m_wb_stb),
-      .m_wb_we_0(m_wb_we),
-
-      // Wishbone interrupt inputs to embedded system Interrupt controller
-      .wb_irq0(wb_irq0),
-      .wb_irq1(wb_irq1),
 
       // DDR Signals
       .DDR2_0_addr(DDR2_0_addr),

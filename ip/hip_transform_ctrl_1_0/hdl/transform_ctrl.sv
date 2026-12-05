@@ -88,6 +88,8 @@ module transform_ctrl #(
   logic [AXI_DATA_WIDTH-1:0] in_addr, out_addr;  // byte offsets
   logic [PIXEL_BITS-1:0] total_pixels, in_remaining, out_remaining;
   logic [PIXEL_BITS-1:0] in_burst_beats, out_burst_beats;  // 1..AXI_BEATS
+  logic [PIXEL_BITS-1:0] in_burst_q, out_burst_q;  // registered copies, valid when *_fresh is set
+  logic in_fresh, out_fresh;
   logic [10:0] in_beats_to_4k, out_beats_to_4k;  // 1..1024
 
   assign in_beats_to_4k  = 11'd1024 - in_addr[11:2];
@@ -102,6 +104,11 @@ module transform_ctrl #(
     out_burst_beats = out_remaining;
     if (out_burst_beats > AXI_BEATS) out_burst_beats = AXI_BEATS;
     if (out_burst_beats > out_beats_to_4k) out_burst_beats = out_beats_to_4k;
+  end
+
+  always_ff @(posedge clk) begin
+    in_burst_q  <= in_burst_beats;
+    out_burst_q <= out_burst_beats;
   end
 
   // Configuration Registers
@@ -350,6 +357,7 @@ module transform_ctrl #(
       started_r <= 1'b0;
       pending_r <= 1'b0;
       all_issued <= 1'b0;
+      in_fresh <= 1'b0;
       image_width_reg <= '0;
       image_height_reg <= '0;
     end else begin
@@ -394,20 +402,24 @@ module transform_ctrl #(
           started_r  <= 1'b0;
           pending_r  <= 1'b0;
           all_issued <= 1'b0;
+          in_fresh   <= 1'b0;
         end
         ISSUE: begin
           // Done Condition: when row target reached and no reads are ongoing
+          // in_burst_q is valid only when in_fresh is set (one cycle after any address change)
+          in_fresh <= 1'b1;
           if (all_issued && started_r == 1'b0) begin
             input_state <= DONE;
-          end else if (!started_r) begin
+          end else if (!started_r && in_fresh) begin
             // Calculate starting address for AXI Read
             r_offset_bus <= in_addr;
 
             // Calculate burst count for AXI Read
-            r_count_bus  <= TRANSACTION_WIDTH'(in_burst_beats - 1);
-            in_addr      <= in_addr + (AXI_DATA_WIDTH'(in_burst_beats) << 2);
-            in_remaining <= in_remaining - in_burst_beats;
-            all_issued   <= (in_remaining == in_burst_beats);
+            r_count_bus  <= TRANSACTION_WIDTH'(in_burst_q - 1);
+            in_addr      <= in_addr + (AXI_DATA_WIDTH'(in_burst_q) << 2);
+            in_remaining <= in_remaining - in_burst_q;
+            all_issued   <= (in_remaining == in_burst_q);
+            in_fresh     <= 1'b0;
 
             // Initiate started and pending flag:
             // started_r is for status of AXI Read, and pending_r is for pulsing AXI read start
@@ -443,6 +455,7 @@ module transform_ctrl #(
       output_state <= IDLE;
       out_addr <= '0;
       out_remaining <= '0;
+      out_fresh <= 1'b0;
       started_w <= 1'b0;
       pending_w <= 1'b0;
       all_collected <= 1'b0;
@@ -459,20 +472,23 @@ module transform_ctrl #(
           started_w <= 1'b0;
           pending_w <= 1'b0;
           all_collected <= 1'b0;
+          out_fresh <= 1'b0;
         end
         COLLECT: begin
-          // Done Condition
+          // out_burst_q is valid only when out_fresh is set (one cycle after any address change)
+          out_fresh <= 1'b1;
           if (all_collected && !started_w) begin
             output_state <= DONE;
-          end else if (!started_w) begin
+          end else if (!started_w && out_fresh) begin
             // Calculate starting address for AXI Write (offset by IMAGE_OFFSET)
             w_offset_bus  <= out_addr;
 
             // Calculate burst count for AXI Write
-            w_count_bus   <= TRANSACTION_WIDTH'(out_burst_beats - 1);
-            out_addr      <= out_addr + (AXI_DATA_WIDTH'(out_burst_beats) << 2);
-            out_remaining <= out_remaining - out_burst_beats;
-            all_collected <= (out_remaining == out_burst_beats);
+            w_count_bus   <= TRANSACTION_WIDTH'(out_burst_q - 1);
+            out_addr      <= out_addr + (AXI_DATA_WIDTH'(out_burst_q) << 2);
+            out_remaining <= out_remaining - out_burst_q;
+            all_collected <= (out_remaining == out_burst_q);
+            out_fresh     <= 1'b0;
 
             // Initiate started and pending flag:
             // started_w is for status of AXI Write, and pending_w is for pulsing AXI Write start

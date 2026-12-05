@@ -151,15 +151,24 @@ module sliding_window_2d #(
   // Window generation
   // ---------------------------------------------------------------------------
 
-  // True once every real line the window for row y needs has been received.
-  // The last needed row is clamped to the image bottom; rows past it are mirrored.
+  // rows_needed is the number of lines that must be received before row y can
+  // be generated, clamped to the image bottom. It is registered, so it lags y by
+  // one cycle; rows_fresh masks lines_ready until it has caught up.
+  logic [IMAGE_HEIGHT_BITS:0] rows_needed;
+  logic rows_fresh;
+  logic y_is_last;
   logic lines_ready;
-  int   last_row;
+  int last_row;
   always_comb begin
     last_row = int'(y) + CENTER;
     if (last_row > int'(image_height) - 1) last_row = int'(image_height) - 1;
-    lines_ready = int'(lines_in) > last_row;
   end
+  always_ff @(posedge clk) begin
+    rows_needed <= (IMAGE_HEIGHT_BITS + 1)'(last_row + 1);
+    rows_fresh  <= (state == WAIT);
+    y_is_last   <= (int'(y) == int'(image_height) - 1);
+  end
+  assign lines_ready = rows_fresh && (lines_in >= rows_needed);
 
   // state selection logic
   // NOTE: if a state is returning to itself then the logic is handled in  the
@@ -169,7 +178,7 @@ module sliding_window_2d #(
     unique case (state)
       WAIT: next_state = GENERATING;
       GENERATING:
-      if (y == image_height - 1) next_state = DONE;
+      if (y_is_last) next_state = DONE;
       else next_state = WAIT;
 
       // Have to reset the module to allow for more input
@@ -182,36 +191,73 @@ module sliding_window_2d #(
 
   end
 
-  // handles mirroring of the index. returns an index into the raw array that
-  // represents the correct value
-  function automatic int mirror_off(int dn, int n, int max);
-    // a single sample has no neighbour to mirror onto: stay on the center
-    if (max == 1) return 0;
-    else if (dn + n < 0) return -2 * n - dn;
-    else if (dn + n > max - 1) return 2 * (max - 1 - n) - dn;
-    else return dn;
-  endfunction
+  // Edge flags for the next window position (3x3 kernel, CENTER == 1).
+  int width_m1, height_m1, height_m2;
+  always_ff @(posedge clk) begin
+    width_m1  <= int'(image_width) - 1;
+    height_m1 <= int'(image_height) - 1;
+    height_m2 <= int'(image_height) - 2;
+  end
 
-  function automatic logic [$clog2(ARR_LEN):0] index(logic signed [IMAGE_WIDTH_BITS-1:0] dx,
-                                                     logic signed [IMAGE_HEIGHT_BITS-1:0] dy);
-    // x is one ahead of the window center while window_valid is high
-    return (mirror_off(
-        dy, y, image_height
-    ) + CENTER) * KERNEL_SIZE + mirror_off(
-        dx, x - 1, image_width
-    ) + CENTER;
-  endfunction
+  logic one_col, one_row;
+  assign one_col = (image_width == 1);
+  assign one_row = (image_height == 1);
 
-  // generate the real window based off index and raw window
-  // creates 101 mirroring
+  logic col_left_nxt, col_right_nxt, row_top_nxt, row_bot_nxt;
   always_comb begin
-    // loop over rows
-    for (int dy = -CENTER; dy <= CENTER; dy++) begin
-      // loop over columns
-      for (int dx = -CENTER; dx <= CENTER; dx++) begin
-        window[(dy+CENTER)*KERNEL_SIZE+dx+CENTER] = raw_window[index(dx, dy)];
+    col_left_nxt  = 1'b0;
+    col_right_nxt = 1'b0;
+    row_top_nxt   = (int'(y) == 0);
+    row_bot_nxt   = (int'(y) == height_m1);
+    if (state == DONE) begin
+      col_left_nxt = 1'b1;
+      row_top_nxt  = 1'b1;
+      row_bot_nxt  = 1'b0;
+    end else if (state == GENERATING) begin
+      if (x == 0) begin
+        col_left_nxt = 1'b1;
+      end else if (int'(x) == int'(image_width)) begin
+        col_left_nxt = 1'b1;
+        row_top_nxt  = 1'b0;
+        row_bot_nxt  = (int'(y) == height_m2);
+      end else begin
+        col_right_nxt = (int'(x) == width_m1);
+      end
+    end else begin
+      col_left_nxt  = (int'(x) <= 1);
+      col_right_nxt = (int'(x) == int'(image_width));
+    end
+  end
+
+  // raw index of a tap: k==1 is the center; an edge tap mirrors to the opposite neighbour
+  function automatic int tap_src(int k, logic edge_lo, logic edge_hi, logic one);
+    if (one || k == 1) return 1;
+    else if (k == 0) return edge_lo ? 2 : 0;
+    else return edge_hi ? 0 : 2;
+  endfunction
+
+  // tap index into raw_window for each window position, registered one cycle ahead
+  logic [$clog2(ARR_LEN):0] win_idx_nxt[ARR_LEN];
+  logic [$clog2(ARR_LEN):0] win_idx_q  [ARR_LEN];
+
+  always_comb begin
+    for (int r = 0; r < KERNEL_SIZE; r++) begin
+      for (int c = 0; c < KERNEL_SIZE; c++) begin
+        win_idx_nxt[r*KERNEL_SIZE+c] = ($clog2(ARR_LEN) + 1)
+            '(tap_src(r, row_top_nxt, row_bot_nxt, one_row) * KERNEL_SIZE +
+              tap_src(c, col_left_nxt, col_right_nxt, one_col));
       end
     end
+  end
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) win_idx_q <= '{default: '0};
+    else if (!(state == GENERATING && stall)) win_idx_q <= win_idx_nxt;
+  end
+
+  // generate the real window from the registered tap indices (101 mirroring)
+  always_comb begin
+    for (int k = 0; k < ARR_LEN; k++) window[k] = raw_window[win_idx_q[k]];
   end
 
   // shift the raw window over by one and shift in the next column of the data
