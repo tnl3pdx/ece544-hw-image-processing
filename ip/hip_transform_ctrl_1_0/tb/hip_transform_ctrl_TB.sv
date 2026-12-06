@@ -263,6 +263,7 @@ module hip_transform_ctrl_TB;
   function automatic logic [23:0] golden_px(input int x, input int y, input int sf);
     logic [23:0] o;
     int c, acc, gx, gy, ax, ay, mx, mn, t;
+    int kf[0:8];
     o = '0;
     case (g_spat)
       1: begin
@@ -278,8 +279,10 @@ module hip_transform_ctrl_TB;
         end
       end
       2: begin
+        for (int i = 0; i < 9; i++)
+        kf[i] = kt[8-i];  // true convolution: kernel flipped 180 degrees
         for (c = 0; c < 3; c++) begin
-          acc = scale_mag(win_sum(x, y, c, kt), sf);
+          acc = scale_mag(win_sum(x, y, c, kf), sf);
           o[8*c+:8] = (acc < 0) ? 8'd0 : (acc > 255) ? 8'd255 : acc[7:0];
         end
       end
@@ -441,7 +444,7 @@ module hip_transform_ctrl_TB;
 
   // ---------------- One transform run ----------------
   // alg:  0 passthrough, 1 greyscale, 2 greyscale + threshold, 3 sobel, 4 convolution (CTRL preset)
-  // ksel: 0 none, 1 gaussian 16 (sf=15), 2 sharpen (sf=0)
+  // ksel: 0 none, 1 gaussian 16 (sf=15), 2 sharpen (sf=0), 3 distinct taps (orientation)
   // thrs: THRESHOLD register value
   task automatic run_case(input string name, input int alg, input int ksel, input int sf,
                           input bit bp, input int thrs = 0);
@@ -473,6 +476,7 @@ module hip_transform_ctrl_TB;
     case (ksel)
       1:       kt = '{1, 2, 1, 2, 4, 2, 1, 2, 1};
       2:       kt = '{0, -1, 0, -1, 5, -1, 0, -1, 0};
+      3:       kt = '{1, 2, 3, 4, 5, 6, 7, 8, 9};
       default: kt = '{0, 0, 0, 0, 0, 0, 0, 0, 0};
     endcase
 
@@ -671,6 +675,7 @@ module hip_transform_ctrl_TB;
     run_case("conv gauss sf=15", 4, 1, 15, 1'b1);
     run_case("conv sharpen sf=0", 4, 2, 0, 1'b0);
     run_case("conv sharpen sf=0", 4, 2, 0, 1'b1);
+    run_case("conv orientation sf=63", 4, 3, 63, 1'b0);
 
     // custom pipelines: pre point, spatial (conv exclusive), post point
     run_pipe("pre thr only", ops_of(0, 1, 0, 0, 0), 0, 0, 1, 0, 0, 0, 0, 0, 1'b0, 128);
