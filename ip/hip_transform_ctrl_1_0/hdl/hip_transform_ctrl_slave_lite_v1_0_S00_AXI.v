@@ -365,7 +365,7 @@
 	// ours: word index of the current write (live address if AWVALID, else latched)
 	wire [3:0] wr_idx = axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB];
 
-	// ours: START and SOFT_RESET, one-cycle pulses on a CTRL write, ignored while busy
+	// ours: START is one-cycle and ignored while busy; SOFT_RESET is accepted while busy
 	reg start_r;   // ours: START flop
 	reg soft_r;    // ours: SOFT_RESET flop
 	always @(posedge S_AXI_ACLK) begin
@@ -374,7 +374,7 @@
 	        soft_r  <= 1'b0;
 	    end else begin
 	        start_r <= slv_reg_wren && (wr_idx == 4'd0) && S_AXI_WSTRB[0] && S_AXI_WDATA[0] && !core_busy;  // ours: CTRL bit 0
-	        soft_r  <= slv_reg_wren && (wr_idx == 4'd0) && S_AXI_WSTRB[0] && S_AXI_WDATA[1] && !core_busy;  // ours: CTRL bit 1
+	        soft_r  <= slv_reg_wren && (wr_idx == 4'd0) && S_AXI_WSTRB[0] && S_AXI_WDATA[1];  // ours: CTRL bit 1
 	    end
 	end
 	assign start_pulse = start_r;     // ours

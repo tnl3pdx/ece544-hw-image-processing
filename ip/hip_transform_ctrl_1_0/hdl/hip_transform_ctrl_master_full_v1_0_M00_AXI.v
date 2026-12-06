@@ -168,7 +168,9 @@
         input wire  M_AXI_RVALID,
         // Read ready. This signal indicates that the master can
         // accept the read data and response information.
-        output wire  M_AXI_RREADY
+        output wire  M_AXI_RREADY,
+        // ours: high while any AW/W/B/AR/R transaction is outstanding
+        output wire  axi_busy
     );
 
 
@@ -288,6 +290,9 @@
     assign M_AXI_ARVALID    = axi_arvalid;
     //Read and Read Response (R)
     assign M_AXI_RREADY    = axi_rready && r_data_ready; // Gate AXI read ready with external read ready signal
+
+    // ours: outstanding-transaction flag, used to decide when a core reset is safe
+    assign axi_busy = axi_awvalid | axi_wvalid | axi_bready | axi_arvalid | axi_rready;
 
   // -----------------------------------
   // AXI Write Controller State Machine

@@ -145,6 +145,9 @@ module hip_transform_ctrl #
     wire        core_error;
     wire        start_pulse;
     wire        soft_reset;
+    wire        axi_busy;                     // ours: master has a burst outstanding
+    wire        core_rst_n;                   // ours: reset for transform_ctrl and the master
+    reg         soft_pend;                    // ours: SOFT_RESET latched until the AXI master is idle
     wire [2:0]  algorithm;
     wire [7:0]  threshold;
     wire [23:0] rgb;
@@ -252,7 +255,7 @@ module hip_transform_ctrl #
         .r_done(r_done),
 
         .M_AXI_ACLK(axi_aclk),
-        .M_AXI_ARESETN(axi_aresetn),
+        .M_AXI_ARESETN(core_rst_n),   // ours: master follows the core reset so it restarts clean
         .M_AXI_AWID(m00_axi_awid),
         .M_AXI_AWADDR(m00_axi_awaddr),
         .M_AXI_AWLEN(m00_axi_awlen),
@@ -294,7 +297,8 @@ module hip_transform_ctrl #
         .M_AXI_RLAST(m00_axi_rlast),
         .M_AXI_RUSER(m00_axi_ruser),
         .M_AXI_RVALID(m00_axi_rvalid),
-        .M_AXI_RREADY(m00_axi_rready)
+        .M_AXI_RREADY(m00_axi_rready),
+        .axi_busy(axi_busy)           // ours: gates the core reset
     );
 
     // ---------------- HIP glue (ours) ----------------
@@ -302,6 +306,15 @@ module hip_transform_ctrl #
     // Core status back to the slave
     assign core_busy  = transform_busy;   // ours: BUSY bit comes from the controller
     assign core_error = 1'b0;             // ours: no error source yet, always 0
+
+    // ours: SOFT_RESET is held pending and applied only when no AXI burst is outstanding
+    always @(posedge axi_aclk) begin
+        if (!axi_aresetn)         soft_pend <= 1'b0;
+        else if (soft_reset)      soft_pend <= 1'b1;
+        else if (!axi_busy)       soft_pend <= 1'b0;
+    end
+    // ours: one-cycle core reset when a pending soft reset meets an idle AXI master
+    assign core_rst_n = axi_aresetn & ~(soft_pend & ~axi_busy);
 
     // Settings from the slave into transform_ctrl
     assign start_transform = start_pulse;                              // ours: START starts a transform
@@ -337,7 +350,7 @@ module hip_transform_ctrl #
         .MAX_IMAGE_HEIGHT(MAX_IMAGE_HEIGHT)
     ) tc_inst (
         .clk(axi_aclk),
-        .rst_n(axi_aresetn),
+        .rst_n(core_rst_n),           // ours: SOFT_RESET reaches the core here
 
         .start_w(start_w),
         .start_r(start_r),
