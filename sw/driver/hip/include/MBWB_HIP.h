@@ -3,25 +3,36 @@
  * @brief   Driver API for the Hardware Image Processor (HIP) control registers.
  *
  * Register offsets must match hip_transform_ctrl_slave_lite_v1_0_S00_AXI.v.
- * The base address comes from MBWB_HIP_BASEADDR below. Once Vivado assigns the
- * address, replace it with the XPAR_ define from xparameters.h.
  */
 
 #ifndef MBWB_HIP_H
 #define MBWB_HIP_H
 
 #include "xil_types.h"
-#include "MBWB_HW.h"
+#include "xparameters.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /* -------------------------------------------------------------------------- */
-/*  Base address and register offsets                                         */
+/*  Platform base addresses (from xparameters.h)                              */
 /* -------------------------------------------------------------------------- */
 
-#define MBWB_HIP_BASEADDR          (MBWB_MMIO_BASEADDR + 0x00020000U)
+#define MBWB_HIP_BASEADDR          XPAR_HIP_DATAPATH_HIP_TRANSFORM_CTRL_0_BASEADDR
+#define MBWB_DMA_BASEADDR          XPAR_XAXIDMA_0_BASEADDR
+
+/* Build-time maximum; must match MAX_IMAGE_WIDTH/HEIGHT in scripts/gen_bd.tcl. */
+#define MBWB_HIP_MAX_WIDTH         640U
+#define MBWB_HIP_MAX_HEIGHT        480U
+
+/* IMAGE_OFFSET = clog2(MAX_W+1) + clog2(MAX_H+1) + 2 (transform_ctrl.sv) = 10 + 9 + 2. */
+#define MBWB_HIP_IMAGE_OFFSET      21U
+#define MBWB_HIP_OUT_OFFSET        (1UL << MBWB_HIP_IMAGE_OFFSET)   /* 0x00200000 */
+
+/* -------------------------------------------------------------------------- */
+/*  Register offsets                                                          */
+/* -------------------------------------------------------------------------- */
 
 #define MBWB_HIP_REG_CTRL          0x00U
 #define MBWB_HIP_REG_THRESHOLD     0x04U
@@ -90,20 +101,21 @@ typedef enum {
     MBWB_HIP_SPATIAL_CONVOLUTION = 2
 } MBWB_HIP_Spatial_t;
 
-/* Custom pipeline: point stage, spatial stage, point stage (see MBWB_HIP_SetPipeline). */
-typedef struct {
-    u8                 pre_grey;     /* greyscale before the spatial stage */
-    u8                 pre_thresh;   /* threshold before the spatial stage; per channel without greyscale */
-    MBWB_HIP_Spatial_t spatial;
-    u8                 post_grey;    /* greyscale after the spatial stage; not allowed with convolution */
-    u8                 post_thresh;  /* threshold after the spatial stage; not allowed with convolution */
-} MBWB_HIP_Pipeline_t;
+/* Point operation of one stage; THRESH thresholds each RGB channel unless GREY is also set. */
+typedef enum {
+    MBWB_HIP_POINT_NONE        = 0,
+    MBWB_HIP_POINT_GREY        = 1,
+    MBWB_HIP_POINT_THRESH      = 2,
+    MBWB_HIP_POINT_GREY_THRESH = 3
+} MBWB_HIP_Point_t;
 
-/* Settings used by the firmware (matches uart_app.c's hip_settings_t). */
+/* Full HIP configuration: threshold, RGB weights, and the custom pipeline (OPS). */
 typedef struct {
-    u8              threshold;       /* 0..255 */
-    u8              rgb[3];          /* R, G, B weights */
-    MBWB_HIP_Algo_t algorithm;       /* 0..4 */
+    u8                 threshold;    /* 0..255 */
+    u8                 rgb[3];       /* R, G, B weights */
+    MBWB_HIP_Point_t   pre_point;    /* before the spatial stage */
+    MBWB_HIP_Spatial_t spatial;
+    MBWB_HIP_Point_t   post_point;   /* after the spatial stage; NONE with convolution */
 } MBWB_HIP_Settings_t;
 
 /* -------------------------------------------------------------------------- */
@@ -132,8 +144,6 @@ void MBWB_HIP_ClearIrq(void);
 /*  Control                                                                   */
 /* -------------------------------------------------------------------------- */
 
-int  MBWB_HIP_SetAlgorithm(MBWB_HIP_Algo_t algorithm);
-int  MBWB_HIP_SetPipeline(const MBWB_HIP_Pipeline_t *p);
 int  MBWB_HIP_Start(void);
 int  MBWB_HIP_SoftReset(void);
 
@@ -141,9 +151,12 @@ int  MBWB_HIP_SoftReset(void);
 /*  Settings                                                                  */
 /* -------------------------------------------------------------------------- */
 
-int  MBWB_HIP_SetThreshold(u8 threshold);
+/* Struct helpers edit the settings struct only; MBWB_HIP_WriteSettings applies it. */
+int  MBWB_HIP_Settings_SetAlgorithm(MBWB_HIP_Settings_t *s, MBWB_HIP_Algo_t algorithm);
+int  MBWB_HIP_Settings_SetThreshold(MBWB_HIP_Settings_t *s, u8 threshold);
+int  MBWB_HIP_Settings_SetRGB(MBWB_HIP_Settings_t *s, u8 r, u8 g, u8 b);
+
 u8   MBWB_HIP_GetThreshold(void);
-int  MBWB_HIP_SetRGB(u8 r, u8 g, u8 b);
 void MBWB_HIP_GetRGB(u8 *r, u8 *g, u8 *b);
 int  MBWB_HIP_WriteSettings(const MBWB_HIP_Settings_t *s);
 void MBWB_HIP_ReadSettings(MBWB_HIP_Settings_t *s);
