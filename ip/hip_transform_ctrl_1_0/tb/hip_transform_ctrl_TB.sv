@@ -29,7 +29,7 @@ module hip_transform_ctrl_TB;
   int H = 7;
   int NPIX = W * H;
   localparam logic [31:0] BASE     = 32'h4000_0000;   // C_M00_AXI_TARGET_SLAVE_BASE_ADDR default
-  localparam int          OUT_W    = (1 << 24) >> 2;  // output word base: 1 << IMAGE_OFFSET (24)
+  localparam int          OUT_W    = (1 << 21) >> 2;  // output word base: 1 << IMAGE_OFFSET (21)
   localparam int          POLL_MAX = 20000;
 
   // S00 register byte offsets
@@ -91,7 +91,10 @@ module hip_transform_ctrl_TB;
   logic        m_rlast = 1'b0;
 
   // ---------------- DUT ----------------
-  hip_transform_ctrl dut (
+  hip_transform_ctrl #(
+      .MAX_IMAGE_WIDTH (640),
+      .MAX_IMAGE_HEIGHT(480)
+  ) dut (
       .int_done(),
       .axi_aclk(axi_aclk),
       .axi_aresetn(axi_aresetn),
@@ -594,6 +597,58 @@ module hip_transform_ctrl_TB;
              (errs == 0) ? "PASS" : "FAIL", errs, rd_beats, wr_beats);
   endtask
 
+  // ---------------- SOFT_RESET while a transform is running ----------------
+  // Starts a run under back-pressure, writes SOFT_RESET mid-run, and checks that the
+  // core goes idle without raising the done interrupt.
+  task automatic soft_reset_case(input string name, input int alg);
+    logic [31:0] rd;
+    bit busy_seen, idle_ok, irq_clear;
+    int errs, n;
+
+    errs  = 0;
+    bp_en = 1'b1;
+    axil_write(A_THRS, 32'd128);
+    axil_write(A_RGB, 32'(gs_w[0]) | (32'(gs_w[1]) << 8) | (32'(gs_w[2]) << 16));
+    axil_write(A_WIDTH, 32'(W));
+    axil_write(A_HEIGHT, 32'(H));
+    axil_write(A_KSIZE, 32'd3);
+    axil_write(A_KSCALE, 32'd0);
+    axil_write(A_OPS, 32'd0);
+    axil_write(A_CTRL, (32'(alg) << 2) | 32'h1);
+
+    busy_seen = 1'b0;
+    for (n = 0; n < POLL_MAX && !busy_seen; n++) begin
+      axil_read(A_STAT, rd);
+      busy_seen = rd[0];
+    end
+    repeat (500) @(posedge axi_aclk);
+    axil_write(A_CTRL, (32'(alg) << 2) | 32'h2);  // SOFT_RESET, CTRL bit 1
+
+    idle_ok = 1'b0;
+    for (n = 0; n < POLL_MAX && !idle_ok; n++) begin
+      axil_read(A_STAT, rd);
+      idle_ok = !rd[0];
+    end
+    axil_read(A_IRQ, rd);
+    irq_clear = !rd[0];
+
+
+    if (!busy_seen) begin
+      $display("  [%s] core never went busy", name);
+      errs++;
+    end
+    if (!idle_ok) begin
+      $display("  [%s] core still busy after SOFT_RESET", name);
+      errs++;
+    end
+    if (!irq_clear) begin
+      $display("  [%s] done IRQ raised, reset landed after completion", name);
+      errs++;
+    end
+    total_errs += errs;
+    $display("[%s] : %s (errors=%0d)", name, (errs == 0) ? "PASS" : "FAIL", errs);
+  endtask
+
   // ---------------- Stimulus ----------------
   initial begin : stimulus
     load_image(9, 7);
@@ -636,6 +691,10 @@ module hip_transform_ctrl_TB;
     run_case("conv gauss 64x48", 4, 1, 15, 1'b1);
     run_pipe("64x48 pre thr, sobel, post grey", ops_of(0, 1, 1, 1, 0), 0, 0, 1, 1, 1, 0, 0, 0, 1'b1,
              90);
+
+    soft_reset_case("soft reset sobel 64x48", 3);
+    run_case("after soft reset sobel", 3, 0, 0, 1'b1);
+    run_case("after soft reset passthrough", 0, 0, 0, 1'b0);
 
     $display("RESULT: %s (total errors=%0d, protocol errors=%0d)",
              (total_errs == 0 && proto_errs == 0) ? "PASS" : "FAIL", total_errs, proto_errs);

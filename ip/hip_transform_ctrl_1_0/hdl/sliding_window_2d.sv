@@ -168,7 +168,8 @@ module sliding_window_2d #(
     rows_fresh  <= (state == WAIT);
     y_is_last   <= (int'(y) == int'(image_height) - 1);
   end
-  assign lines_ready = rows_fresh && (lines_in >= rows_needed);
+  // rows_needed is 0 until the registered height catches up with a latched START; stay idle until then
+  assign lines_ready = rows_fresh && (rows_needed != 0) && (lines_in >= rows_needed) && (image_width != 0);
 
   // state selection logic
   // NOTE: if a state is returning to itself then the logic is handled in  the
