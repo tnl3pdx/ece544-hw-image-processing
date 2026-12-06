@@ -1,8 +1,9 @@
 """
-uart_test.py - ECE 544 UART protocol test for uart_app
+uart_test.py - ECE 544 UART protocol test for hip_app
 
-Sends framed COMMAND and DATA packets to the Nexys A7 over COM5 and checks
-the RESPONSE / DATA frames that come back.
+Sends framed COMMAND and DATA packets to the Nexys A7 and checks the
+RESPONSE / DATA frames that come back. DATA and FRAME_READ requests are
+pipelined; --window 1 gives stop-and-wait.
 
 Frame format (both directions):
     SYNC(0xA5) | TYPE | LEN_LO | LEN_HI | PAYLOAD | CHECKSUM
@@ -10,9 +11,14 @@ Frame format (both directions):
 
 Run from the sw\\tools folder:
     python uart_test.py
+    python uart_test.py --only sobel --window 1
+    python uart_test.py --mode bench --res 640x480 --repeat 3
+    python uart_test.py --port /dev/ttyUSB1 --baud 921600
 """
 
+import argparse
 import random
+import re
 import time
 import serial
 
@@ -66,11 +72,11 @@ def read_frame(ser, timeout=2.0):
     return ftype, payload
 
 
-def expect_response(ser, name, cmd_payload, expected):
+def expect_response(ser, name, cmd_payload, expected, timeout=2.0):
     """Send one COMMAND frame and check the RESPONSE payload."""
     ser.reset_input_buffer()
     ser.write(build_frame(CMD, cmd_payload))
-    resp = read_frame(ser)
+    resp = read_frame(ser, timeout)
     ok = resp is not None and resp[0] == RESP and resp[1] == bytes(expected)
     print(f"[{'PASS' if ok else 'FAIL'}] {name}: got {resp}")
     return ok
@@ -108,6 +114,84 @@ def bad_checksum_test(ser):
 
 DATA_MAX_PIXELS = 85
 READ_MAX_PIXELS = 63
+DATA_ACK = (RESP, bytes([0x20, 0x00]))
+
+
+def data_wire_frames(pixels):
+    """DATA frames for a list of RGB tuples, DATA_MAX_PIXELS per frame."""
+    return [build_frame(DATA, [c for px in pixels[s:s + DATA_MAX_PIXELS] for c in px])
+            for s in range(0, len(pixels), DATA_MAX_PIXELS)]
+
+
+def read_wire_frames(total):
+    """FRAME_READ commands covering pixels 0..total-1, READ_MAX_PIXELS per command."""
+    frames = []
+    for start in range(0, total, READ_MAX_PIXELS):
+        count = min(READ_MAX_PIXELS, total - start)
+        frames.append(build_frame(CMD, [0x16, start & 0xFF, (start >> 8) & 0xFF,
+                                        (start >> 16) & 0xFF, count]))
+    return frames
+
+
+def pipeline_requests(ser, wire_frames, opts):
+    """Send frames with at most opts.window unanswered; return one reply (or None) per frame, in order."""
+    replies = []
+    sent = 0
+    while len(replies) < len(wire_frames):
+        while sent < len(wire_frames) and sent - len(replies) < opts.window:
+            ser.write(wire_frames[sent])
+            sent += 1
+        replies.append(read_frame(ser, opts.timeout))
+    return replies
+
+
+def read_reply_ok(reply, want_bytes):
+    """True if reply is a DATA frame with exactly want_bytes as payload."""
+    return reply is not None and reply[0] == DATA and reply[1] == want_bytes
+
+
+def configure(ser, name, w, h, cfg):
+    """Send SET_RGB, SET_THRESHOLD, SET_KERNEL, SET_PIPELINE, SET_SIZE and FRAME_BEGIN."""
+    pipe = cfg.get("pipe", pipeline_byte(cfg))
+    ok = expect_response(ser, f"{name}: rgb", [0x11, *cfg["rgb"]], [0x11, 0x00])
+    ok &= expect_response(ser, f"{name}: threshold", [0x10, cfg["threshold"]], [0x10, 0x00])
+    ok &= expect_response(ser, f"{name}: kernel", [0x17, *cfg["kernel"], cfg["shift"]], [0x17, 0x00])
+    ok &= expect_response(ser, f"{name}: pipeline", [0x18, pipe], [0x18, 0x00])
+    ok &= expect_response(ser, f"{name}: size", [0x13, w & 0xFF, w >> 8, h & 0xFF, h >> 8], [0x13, 0x00])
+    ok &= expect_response(ser, f"{name}: frame begin", [0x14], [0x14, 0x00])
+    return bool(ok)
+
+
+def send_frame_data(ser, name, pixels, opts):
+    """Pipeline all DATA frames and check every one is acknowledged with status OK."""
+    ser.reset_input_buffer()
+    replies = pipeline_requests(ser, data_wire_frames(pixels), opts)
+    bad = [i for i, r in enumerate(replies) if r != DATA_ACK]
+    if bad:
+        print(f"[FAIL] {name}: {len(bad)} of {len(replies)} DATA frames not acked, "
+              f"first is frame {bad[0]}: got {replies[bad[0]]}")
+    else:
+        print(f"[PASS] {name}: {len(replies)} DATA frames acked")
+    return not bad
+
+
+def read_frame_pixels(ser, name, expected, opts):
+    """Pipeline FRAME_READ over all pixels and compare each reply to expected (list of RGB tuples)."""
+    ser.reset_input_buffer()
+    replies = pipeline_requests(ser, read_wire_frames(len(expected)), opts)
+    bad = []
+    for i, reply in enumerate(replies):
+        start = i * READ_MAX_PIXELS
+        want = bytes(c for px in expected[start:start + READ_MAX_PIXELS] for c in px)
+        if not read_reply_ok(reply, want):
+            bad.append((start, reply))
+    if bad:
+        start, reply = bad[0]
+        print(f"[FAIL] {name}: {len(bad)} of {len(replies)} reads wrong, "
+              f"first at pixel {start}: got {reply}")
+    else:
+        print(f"[PASS] {name}: {len(replies)} reads match")
+    return not bad
 
 IDENTITY = (0, 0, 0, 0, 1, 0, 0, 0, 0)
 SOBEL_GX = (-1, 0, 1, -2, 0, 2, -1, 0, 1)
@@ -227,23 +311,12 @@ def make_image(w, h, seed):
     return [(rng.randrange(256), rng.randrange(256), rng.randrange(256)) for _ in range(w * h)]
 
 
-def golden_case(ser, name, w, h, pixels, cfg):
+def golden_case(ser, name, w, h, pixels, cfg, opts):
     """Configure, send a frame, process it, and compare every read-back pixel to the model."""
-    ok = expect_response(ser, f"{name}: rgb", [0x11, *cfg["rgb"]], [0x11, 0x00])
-    ok &= expect_response(ser, f"{name}: threshold", [0x10, cfg["threshold"]], [0x10, 0x00])
-    ok &= expect_response(ser, f"{name}: kernel", [0x17, *cfg["kernel"], cfg["shift"]], [0x17, 0x00])
-    ok &= expect_response(ser, f"{name}: pipeline", [0x18, pipeline_byte(cfg)], [0x18, 0x00])
-    ok &= expect_response(ser, f"{name}: size", [0x13, w & 0xFF, w >> 8, h & 0xFF, h >> 8], [0x13, 0x00])
-    ok &= expect_response(ser, f"{name}: frame begin", [0x14], [0x14, 0x00])
-    for start in range(0, len(pixels), DATA_MAX_PIXELS):
-        chunk = pixels[start:start + DATA_MAX_PIXELS]
-        ok &= data_send(ser, f"{name}: data at pixel {start}", [c for px in chunk for c in px], 0x00)
-    ok &= expect_response(ser, f"{name}: frame process", [0x15], [0x15, 0x00])
-    expected = [c for px in golden_frame(pixels, w, h, cfg) for c in px]
-    for start in range(0, w * h, READ_MAX_PIXELS):
-        count = min(READ_MAX_PIXELS, w * h - start)
-        ok &= frame_read_test(ser, f"{name}: read at pixel {start}", start, count,
-                              expected[3 * start:3 * (start + count)])
+    ok = configure(ser, name, w, h, cfg)
+    ok &= send_frame_data(ser, f"{name}: data", pixels, opts)
+    ok &= expect_response(ser, f"{name}: frame process", [0x15], [0x15, 0x00], timeout=3.0)
+    ok &= read_frame_pixels(ser, f"{name}: read", golden_frame(pixels, w, h, cfg), opts)
     return bool(ok)
 
 
@@ -251,31 +324,134 @@ def golden_case(ser, name, w, h, pixels, cfg):
 ORIENTATION_KERNEL = (1, 2, 3, 4, 5, 6, 7, 8, 9)
 
 
-def orientation_test(ser):
+def selected(name, opts):
+    """True if no --only filter is given, or name contains one of the filter strings."""
+    return not opts.only or any(s in name for s in opts.only)
+
+
+def orientation_test(ser, opts):
     """Single bright corner pixel on a 3x3 frame: output reveals the kernel orientation."""
     pixels = [(0, 0, 0)] * 9
     pixels[0] = (10, 10, 10)
     cfg = dict(DEFAULT_CFG, spatial=2, kernel=ORIENTATION_KERNEL, shift=0)
-    return golden_case(ser, "conv orientation 3x3", 3, 3, pixels, cfg)
+    return golden_case(ser, "conv orientation 3x3", 3, 3, pixels, cfg, opts)
 
 
-def golden_tests(ser):
+def golden_tests(ser, opts):
     results = []
     for w, h in [(7, 5), (2, 1)]:
         pixels = make_image(w, h, seed=w * 10 + h)
         for name, overrides in GOLDEN_CASES:
-            cfg = dict(DEFAULT_CFG, **overrides)
-            results.append(golden_case(ser, f"{name} {w}x{h}", w, h, pixels, cfg))
+            if selected(name, opts):
+                cfg = dict(DEFAULT_CFG, **overrides)
+                results.append(golden_case(ser, f"{name} {w}x{h}", w, h, pixels, cfg, opts))
     return results
 
 
-def main():
-    with serial.Serial(PORT, BAUD, bytesize=serial.EIGHTBITS,
-                       parity=serial.PARITY_NONE, stopbits=serial.STOPBITS_ONE, timeout=5) as ser:
+def benchmark(ser, w, h, cfg, opts):
+    """Time transmit (DATA with acks), processing (FRAME_PROCESS) and receive (FRAME_READ) for one frame."""
+    pixels = make_image(w, h, opts.seed)
+    data_frames = data_wire_frames(pixels)
+    read_frames = read_wire_frames(w * h)
+    nbytes = 3 * w * h
+    print(f"\nbench {w}x{h} ({nbytes} bytes each way), window {opts.window}, "
+          f"pipeline 0x{cfg['pipe']:02X}, repeat {opts.repeat}")
+
+    all_ok = True
+    runs = []
+    for run in range(1, opts.repeat + 1):
+        configured = configure(ser, f"bench run {run}", w, h, cfg)
+
+        ser.reset_input_buffer()
+        t0 = time.perf_counter()
+        acks = pipeline_requests(ser, data_frames, opts)
+        t1 = time.perf_counter()
+        processed = expect_response(ser, f"bench run {run}: frame process", [0x15], [0x15, 0x00], timeout=3.0)
+        t2 = time.perf_counter()
+        reads = pipeline_requests(ser, read_frames, opts)
+        t3 = time.perf_counter()
+
+        errors = sum(1 for r in acks if r != DATA_ACK)
+        for i, r in enumerate(reads):
+            count = min(READ_MAX_PIXELS, w * h - i * READ_MAX_PIXELS)
+            if r is None or r[0] != DATA or len(r[1]) != 3 * count:
+                errors += 1
+
+        tx, proc, rx = t1 - t0, t2 - t1, t3 - t2
+        runs.append((tx, proc, rx))
+        all_ok &= configured and processed and errors == 0
+        print(f"run {run}: tx {tx:.3f} s ({nbytes / tx / 1000:.1f} KB/s) | process {proc:.3f} s | "
+              f"rx {rx:.3f} s ({nbytes / rx / 1000:.1f} KB/s) | errors {errors}")
+
+    if len(runs) > 1:
+        tx, proc, rx = (sum(col) / len(runs) for col in zip(*runs))
+        print(f"mean: tx {tx:.3f} s | process {proc:.3f} s | rx {rx:.3f} s | total {tx + proc + rx:.3f} s")
+    print(f"\n{'PASS' if all_ok else 'FAIL'}: bench")
+    return bool(all_ok)
+
+
+def parse_res(text):
+    m = re.fullmatch(r"(\d+)[xX](\d+)", text)
+    if not m:
+        raise argparse.ArgumentTypeError("expected WxH, for example 640x480")
+    w, h = int(m[1]), int(m[2])
+    if not (1 <= w <= 640 and 1 <= h <= 480):
+        raise argparse.ArgumentTypeError("W must be 1..640 and H must be 1..480")
+    return w, h
+
+
+def parse_rgb(text):
+    parts = [int(p) for p in text.split(",")]
+    if len(parts) != 3 or not all(0 <= p <= 255 for p in parts):
+        raise argparse.ArgumentTypeError("expected R,G,B with each value 0..255")
+    return tuple(parts)
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description="ECE 544 UART protocol test for hip_app")
+    p.add_argument("--port", default=PORT, help="serial port (default: %(default)s)")
+    p.add_argument("--baud", type=int, default=BAUD, help="must match C_BAUDRATE in scripts/gen_bd.tcl (default: %(default)s)")
+    p.add_argument("--timeout", type=float, default=2.0, help="reply timeout in seconds (default: %(default)s)")
+    p.add_argument("--window", type=int, default=4,
+                   help="max unanswered DATA/FRAME_READ frames; 1 = stop-and-wait; "
+                        "keep <= queue depths in hip_app.h (default: %(default)s)")
+    p.add_argument("--mode", choices=["test", "bench"], default="test",
+                   help="test: golden suite; bench: timed transfer of one frame (default: %(default)s)")
+    p.add_argument("--only", action="append", default=[], metavar="SUBSTR",
+                   help="test mode: run only golden cases whose name contains SUBSTR (repeatable)")
+    p.add_argument("--res", type=parse_res, default=(640, 480), metavar="WxH",
+                   help="bench frame size, 1..640 x 1..480 (default: 640x480)")
+    p.add_argument("--repeat", type=int, default=1, help="bench repetitions (default: %(default)s)")
+    p.add_argument("--seed", type=int, default=1, help="bench image random seed (default: %(default)s)")
+    p.add_argument("--pipeline", type=lambda s: int(s, 0), default=0x00,
+                   help="bench SET_PIPELINE byte, e.g. 0x01 for greyscale (default: 0x00)")
+    p.add_argument("--rgb", type=parse_rgb, default=DEFAULT_CFG["rgb"], metavar="R,G,B",
+                   help="bench greyscale weights (default: 77,150,29)")
+    p.add_argument("--threshold", type=int, default=128, help="bench threshold 0..255 (default: %(default)s)")
+    p.add_argument("--kernel", type=int, nargs=9, default=IDENTITY, metavar="K",
+                   help="bench 3x3 kernel, nine values row-major (default: identity)")
+    p.add_argument("--shift", type=int, default=0, help="bench kernel shift 0..7 (default: %(default)s)")
+    opts = p.parse_args(argv)
+    if opts.window < 1 or opts.repeat < 1 or opts.timeout <= 0:
+        p.error("--window and --repeat must be >= 1, --timeout must be > 0")
+    if not 0 <= opts.threshold <= 255:
+        p.error("--threshold must be 0..255")
+    return opts
+
+
+def main(argv=None):
+    opts = parse_args(argv)
+    with serial.Serial(opts.port, opts.baud, bytesize=serial.EIGHTBITS,
+                       parity=serial.PARITY_NONE, stopbits=serial.STOPBITS_ONE, timeout=0.2) as ser:
         time.sleep(0.5)
-        results = [expect_response(ser, "ping", [0x01], [0x01, 0x00])]
+        results = [expect_response(ser, "ping", [0x01], [0x01, 0x00], opts.timeout)]
         if not results[0]:
             print("\nNo PING reply, aborting.")
+            return
+        if opts.mode == "bench":
+            cfg = dict(DEFAULT_CFG, rgb=opts.rgb, threshold=opts.threshold,
+                       kernel=opts.kernel, shift=opts.shift, pipe=opts.pipeline)
+            benchmark(ser, *opts.res, cfg, opts)
             return
         results += [
             expect_response(ser, "set threshold 0x80",    [0x10, 0x80],             [0x10, 0x00]),
@@ -302,8 +478,9 @@ def main():
             expect_response(ser, "set kernel shift 9 (bad arg)", [0x17, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0x09], [0x17, 0x03]),
             bad_checksum_test(ser),
         ]
-        results += golden_tests(ser)
-        results.append(orientation_test(ser))
+        results += golden_tests(ser, opts)
+        if selected("conv orientation", opts):
+            results.append(orientation_test(ser, opts))
     print(f"\n{sum(results)}/{len(results)} tests passed")
 
 
