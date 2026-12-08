@@ -243,30 +243,20 @@ u32 MBWB_HIP_GetKernelSize(void)
     return MBWB_HIP_ReadReg(MBWB_HIP_REG_KERNEL_SIZE) & 0xFU;
 }
 
-int MBWB_HIP_SetKernelScale(u32 shift)
+int MBWB_HIP_SetKernelScale(s16 scale)
 {
-    if (shift > 7U) {
-        return MBWB_HIP_ERR_ARG;
-    }
     if (MBWB_HIP_IsBusy()) {
         return MBWB_HIP_ERR_BUSY;
     }
-    /* The RTL divides by (KERNEL_SCALE + 1), so store 2^shift - 1. */
-    MBWB_HIP_WriteReg(MBWB_HIP_REG_KERNEL_SCALE, (1U << shift) - 1U);
+    // Set the scale, a constant divisor to normalize the convolution result
+    MBWB_HIP_WriteReg(MBWB_HIP_REG_KERNEL_SCALE, scale);
     return MBWB_HIP_OK;
 }
 
-u32 MBWB_HIP_GetKernelScale(void)
+s16 MBWB_HIP_GetKernelScale(void)
 {
-    u32 v = MBWB_HIP_ReadReg(MBWB_HIP_REG_KERNEL_SCALE) & 0xFFFFU;
-    u32 shift;
-
-    for (shift = 0U; shift <= 7U; shift++) {
-        if (v == ((1U << shift) - 1U)) {
-            return shift;
-        }
-    }
-    return 0xFFFFFFFFU;                 /* not a value the driver writes */
+    s16 v = MBWB_HIP_ReadReg(MBWB_HIP_REG_KERNEL_SCALE) & 0xFFFFU;
+    return v;
 }
 
 int MBWB_HIP_LoadKernel(const s8 *coeffs, u32 count)

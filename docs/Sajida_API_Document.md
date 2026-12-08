@@ -95,7 +95,7 @@ Used by the firmware or by test code to read and write the HIP control registers
 | 0x10 | IMG_WIDTH | R/W | 31:0 |
 | 0x14 | IMG_HEIGHT | R/W | 31:0 |
 | 0x18 | KERNEL_SIZE | R/W | 3:0 |
-| 0x1C | KERNEL_SCALE | R/W | 15:0 signed. Divisor is KERNEL_SCALE + 1 (driver writes 2^shift - 1) |
+| 0x1C | KERNEL_SCALE | R/W | 15:0 signed |
 | 0x20 | KERNEL_INDEX | R/W | 4:0 |
 | 0x24 | KERNEL_DATA | R/W | 7:0, signed. Index advances after each write. |
 | 0x30 | IRQ | R/W1C | 0 PENDING. Set when a transform finishes. Write 1 to clear. |
@@ -128,8 +128,8 @@ START and SOFT_RESET read back as 0. Writes to START, SOFT_RESET, and KERNEL_DAT
 | `MBWB_HIP_GetImageSize(&w, &h)` | Read image size | none |
 | `MBWB_HIP_SetKernelSize(n)` | Set KERNEL_SIZE. Accepts 3 only (3x3). | OK, ERR_ARG, ERR_BUSY |
 | `MBWB_HIP_GetKernelSize()` | Read KERNEL_SIZE | value |
-| `MBWB_HIP_SetKernelScale(s)` | Set KERNEL_SCALE to 2^s - 1, s = 0 to 7 (divisor 2^s) | OK, ERR_ARG, ERR_BUSY |
-| `MBWB_HIP_GetKernelScale()` | Read s back from KERNEL_SCALE | s, or 0xFFFFFFFF if the value is not 2^s - 1 |
+| `MBWB_HIP_SetKernelScale(s)` | Set KERNEL_SCALE divisor to s if s<0. If s>=0 then sets divisor to s+1. Divisor is rounded down to closest power of 2.| OK, ERR_ARG, ERR_BUSY |
+| `MBWB_HIP_GetKernelScale()` | Read s back from KERNEL_SCALE | s |
 | `MBWB_HIP_LoadKernel(coeffs, count)` | Write n×n coefficients from index 0 | OK, ERR_ARG, ERR_BUSY, ERR_TIMEOUT |
 
 ### 3.3 Bus access behaviour
