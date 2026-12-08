@@ -666,7 +666,6 @@ proc create_root_design { parentCell } {
 
   # Create instance: axi_uartlite_0, and set properties
   set axi_uartlite_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_uartlite:2.0 axi_uartlite_0 ]
-  set_property CONFIG.C_BAUDRATE {921600} $axi_uartlite_0
 
 
   # Create instance: hip_datapath
@@ -758,10 +757,12 @@ proc create_root_design { parentCell } {
   assign_bd_address -offset 0x80000000 -range 0x08000000 -target_address_space [get_bd_addr_spaces hip_datapath/hip_transform_ctrl_0/M00_AXI] [get_bd_addr_segs hip_datapath/mig_7series_0/memmap/memaddr] -force
 
 
+
   # Restore current instance
   current_bd_instance $oldCurInst
 
   validate_bd_design
+  set_property CONFIG.C_BAUDRATE {921600} $axi_uartlite_0
   save_bd_design
 }
 # End of create_root_design()
