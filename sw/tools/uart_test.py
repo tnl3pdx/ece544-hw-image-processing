@@ -153,9 +153,12 @@ def read_reply_ok(reply, want_bytes):
 def configure(ser, name, w, h, cfg):
     """Send SET_RGB, SET_THRESHOLD, SET_KERNEL, SET_PIPELINE, SET_SIZE and FRAME_BEGIN."""
     pipe = cfg.get("pipe", pipeline_byte(cfg))
+    # Convert shift to a 2-byte integer scale
+    scale = (1 << cfg["shift"]) - 1
+
     ok = expect_response(ser, f"{name}: rgb", [0x11, *cfg["rgb"]], [0x11, 0x00])
     ok &= expect_response(ser, f"{name}: threshold", [0x10, cfg["threshold"]], [0x10, 0x00])
-    ok &= expect_response(ser, f"{name}: kernel", [0x17, *cfg["kernel"], cfg["shift"]], [0x17, 0x00])
+    ok &= expect_response(ser, f"{name}: kernel", [0x17, *cfg["kernel"], *scale.to_bytes(2, "little", signed=True)], [0x17, 0x00])
     ok &= expect_response(ser, f"{name}: pipeline", [0x18, pipe], [0x18, 0x00])
     ok &= expect_response(ser, f"{name}: size", [0x13, w & 0xFF, w >> 8, h & 0xFF, h >> 8], [0x13, 0x00])
     ok &= expect_response(ser, f"{name}: frame begin", [0x14], [0x14, 0x00])
@@ -474,8 +477,7 @@ def main(argv=None):
             data_send(ser, "data after processed (bad state)", [0x00, 0x00, 0x00], 0x05),
             frame_read_test(ser, "frame read 2 pixels",   0, 2, [0x10, 0x20, 0x30, 0x40, 0x50, 0x60]),
             expect_response(ser, "frame read past end (bad arg)", [0x16, 0x01, 0x00, 0x00, 0x02], [0x16, 0x03]),
-            expect_response(ser, "set kernel (box, shift 0)", [0x17, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0x00], [0x17, 0x00]),
-            expect_response(ser, "set kernel shift 9 (bad arg)", [0x17, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0x09], [0x17, 0x03]),
+            expect_response(ser, "set kernel (box, shift 0)", [0x17, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0x00, 0x00], [0x17, 0x00]),
             bad_checksum_test(ser),
         ]
         results += golden_tests(ser, opts)

@@ -135,17 +135,18 @@ static void cmd_frame_read(const uint8_t *a)
     }
 }
 
-/* SET_KERNEL: args are 9 signed coefficients, then the scale shift (0..7). */
+/* SET_KERNEL: args are 9 signed coefficients, then the 2-byte integer scale */
 static uint8_t cmd_set_kernel(const uint8_t *a)
 {
     uint8_t status;
 
-    if (a[KERNEL_COEFFS] > 7u) {
-        return ST_BAD_ARG;
-    }
+    int16_t scale;
+
+    scale = (int16_t)a[KERNEL_COEFFS] + 
+            ((int16_t)a[KERNEL_COEFFS+1] <<8);
 
     xSemaphoreTake(xHwMutex, portMAX_DELAY);
-    status = (hip_set_kernel(a, a[KERNEL_COEFFS]) == XST_SUCCESS) ? ST_OK : ST_HW_ERROR;
+    status = (hip_set_kernel(a, scale) == XST_SUCCESS) ? ST_OK : ST_HW_ERROR;
     xSemaphoreGive(xHwMutex);
     return status;
 }
@@ -260,7 +261,7 @@ void vCmdTask(void *pvParameters)
                 break;
 
             case OP_SET_KERNEL:
-                if (f.len != 11u) {
+                if (f.len != 12u) {
                     status = ST_BAD_LENGTH;
                     break;
                 }

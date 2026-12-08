@@ -220,22 +220,22 @@ int hip_run_frame(void)
 #endif
 
 #if HIP_PRESENT
-/* Load a 3x3 kernel and its scale shift. Caller must hold xHwMutex. */
-int hip_set_kernel(const uint8_t *coeffs, uint8_t shift)
+/* Load a 3x3 kernel and its scaling factor. Caller must hold xHwMutex. */
+int hip_set_kernel(const uint8_t *coeffs, int16_t scale)
 {
     if (MBWB_HIP_SetKernelSize(3u) != MBWB_HIP_OK) {
         return XST_FAILURE;
     }
-    if (MBWB_HIP_SetKernelScale(shift) != MBWB_HIP_OK) {
+    if (MBWB_HIP_SetKernelScale(scale) != MBWB_HIP_OK) {
         return XST_FAILURE;
     }
     return (MBWB_HIP_LoadKernel((const s8 *)coeffs, KERNEL_COEFFS) == MBWB_HIP_OK) ? XST_SUCCESS : XST_FAILURE;
 }
 #else
-int hip_set_kernel(const uint8_t *coeffs, uint8_t shift)
+int hip_set_kernel(const uint8_t *coeffs, int16_t scale)
 {
     (void)coeffs;
-    (void)shift;
+    (void)scale;
     return XST_FAILURE;
 }
 #endif

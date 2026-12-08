@@ -174,8 +174,8 @@ void MBWB_HIP_GetImageSize(u32 *width, u32 *height);
 
 int  MBWB_HIP_SetKernelSize(u32 n);     /* accepts 3 only */
 u32  MBWB_HIP_GetKernelSize(void);
-int  MBWB_HIP_SetKernelScale(u32 shift); /* 0..7; stores 2^shift - 1 */
-u32  MBWB_HIP_GetKernelScale(void);     /* returns shift, or 0xFFFFFFFF if not driver-written */
+int  MBWB_HIP_SetKernelScale(s16 scale); /* −32768 to 32767 */
+s16  MBWB_HIP_GetKernelScale(void);     /* returns saved scale */
 int  MBWB_HIP_LoadKernel(const s8 *coeffs, u32 count);
 
 #ifdef __cplusplus

@@ -43,7 +43,7 @@
  *                                                    reply [15][status]
  *    0x16 FRAME_READ      4 args (pixel index 24-bit LE, count 1..63)
  *                         reply: DATA frame of 3*count bytes, or [16][status]
- *    0x17 SET_KERNEL      10 args (9 signed 3x3 coefficients, shift 0..7)
+ *    0x17 SET_KERNEL      11 args (9 signed 3x3 coefficients, 2-byte scale)
  *                                                    reply [17][status]
  *    0x18 SET_PIPELINE    1 arg  (pipeline byte)     reply [18][status]
  *                         bit0 pre grey, bit1 pre threshold, bits3:2 spatial
@@ -317,7 +317,7 @@ void hip_apply_current_settings(void);
 int  hip_store_pixels(uint32_t pixel_index, const uint8_t *rgb, uint16_t npix);
 int  hip_read_pixels(uint32_t pixel_index, uint8_t *rgb, uint16_t npix);
 int  hip_run_frame(void);
-int  hip_set_kernel(const uint8_t *coeffs, uint8_t shift);
+int  hip_set_kernel(const uint8_t *coeffs, int16_t scale);
 
 #if HIP_DMA_ENABLE
 int  hip_dma_init(void);
