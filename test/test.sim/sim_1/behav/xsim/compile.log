@@ -1,6 +1,0 @@
-INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/home/truet/Docs/ece544/finalproj/ip/hip_transform_ctrl_1_0/hdl/convolution_unit.sv" into library xil_defaultlib
-INFO: [VRFC 10-311] analyzing module convolution_unit
-INFO: [VRFC 10-2263] Analyzing SystemVerilog file "/home/truet/Docs/ece544/finalproj/ip/hip_transform_ctrl_1_0/tb/convolution_unit_golden_tb.sv" into library xil_defaultlib
-INFO: [VRFC 10-311] analyzing module convolution_unit_golden_tb
-INFO: [VRFC 10-2263] Analyzing Verilog file "/home/truet/Docs/ece544/finalproj/test/test.sim/sim_1/behav/xsim/glbl.v" into library xil_defaultlib
-INFO: [VRFC 10-311] analyzing module glbl
