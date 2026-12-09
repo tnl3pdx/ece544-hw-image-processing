@@ -227,7 +227,7 @@ class TransformApp:
         self.trace(self.status_var, self.show_status)
 
         # Never shrink so far that the side column's controls are cut off.
-        side_h = self.layout_side(0, 0) + self.pad
+        side_h = self.layout_side(0, 0) + 2 * self.pad
         min_h = 4 * self.M + self.top_h + side_h + self.status_h
         top_min = (self.open_btn.size[0] + round(160 * S) + theme_w + self.font.measure("Port:")
                    + self.port_entry.winfo_reqwidth() + self.save_btn.size[0] + 7 * self.pad)
