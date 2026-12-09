@@ -5,7 +5,7 @@ Pick an input image, set the point operations, then press a transform
 button. The image is sent to the FPGA, processed, read back and shown
 next to the input.
 
-Needs Tkinter (on Arch: pacman -S tk), Pillow and pyserial. Run it from
+Needs Tkinter, Pillow and pyserial. Run it from
 the sw folder so it can import transform.py:
     python transform_gui.py
 """
