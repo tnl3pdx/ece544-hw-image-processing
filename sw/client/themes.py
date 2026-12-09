@@ -231,10 +231,13 @@ def aero_backdrop(W, H, scale):
     for i, deg in enumerate((12, 24, 33, 47, 58, 70)):
         a0, a1 = math.radians(deg - 2.5), math.radians(deg + 2.5)
         d.polygon([(sx, sy), (sx + reach * math.cos(a0), sy + reach * math.sin(a0)),
-                   (sx + reach * math.cos(a1), sy + reach * math.sin(a1))], fill=34 if i % 2 else 52)
-    sr = max(tw, th) * 0.22
-    d.ellipse((sx - sr, sy - sr, sx + sr, sy + sr), fill=230)
+                   (sx + reach * math.cos(a1), sy + reach * math.sin(a1))], fill=30 if i % 2 else 46)
     light = light.filter(ImageFilter.GaussianBlur(max(1, min(tw, th) * 0.04)))
+    # Sun sized from the short side and capped, so it stays a corner glow when fullscreen.
+    sun = Image.new("L", (tw, th), 0)
+    sr = min(min(tw, th) * 0.18, 40 * scale)
+    ImageDraw.Draw(sun).ellipse((sx - sr, sy - sr, sx + sr, sy + sr), fill=190)
+    light = ImageChops.lighter(light, sun.filter(ImageFilter.GaussianBlur(max(1, sr * 0.35))))
     sky.paste((255, 255, 255), (0, 0), light.resize((lw, lh), Image.BILINEAR))
 
     _hill(sky, (int(lw * 0.3), int(lh * 0.84), int(lw * 1.35), int(lh * 1.45)),
