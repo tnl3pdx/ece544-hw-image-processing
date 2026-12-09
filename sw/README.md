@@ -4,6 +4,7 @@ This folder contains the software such as the application and driver code used i
 - driver: Driver Directory
   - hip: Hardware Image Processor Driver
   - mbc_wb: Microblaze Classic + Wishbone Drivers
+- tools: Testing scripts for testing the HIP system
 - client: The CLI and GUI programs to interface with the board
 
 The client CLI (`python3 sw/client/transform.py --help`) prints periodic
