@@ -238,20 +238,19 @@ def _point(px, cfg, grey, thresh):
 
 
 def _mirror(i, n):
-    """Mirror-101 border index; a 1-pixel axis always reads the center."""
+    """Mirror-101 border index, reflected again on images narrower than the window
+    (numpy "reflect"); a 1-pixel axis always reads the center."""
     if n == 1:
         return 0
-    if i < 0:
-        return -i
-    if i >= n:
-        return 2 * (n - 1) - i
-    return i
+    p = 2 * (n - 1)
+    i %= p
+    return p - i if i >= n else i
 
 
-def _window(plane, w, h, x, y):
-    """Row-major 3x3 window around (x, y)."""
-    return [plane[_mirror(y + dy, h) * w + _mirror(x + dx, w)]
-            for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+def _window(plane, w, h, x, y, size=3):
+    """Row-major size x size window around (x, y)."""
+    r = range(-(size // 2), size // 2 + 1)
+    return [plane[_mirror(y + dy, h) * w + _mirror(x + dx, w)] for dy in r for dx in r]
 
 
 def _conv(win, kernel, shift):
@@ -275,17 +274,20 @@ def golden_frame(pixels, w, h, cfg):
         out = stage
     else:
         if cfg["spatial"] == 1:
-            fn = lambda win: _sobel(win, cfg["shift"])
+            fn, size = (lambda win: _sobel(win, cfg["shift"])), 3
         else:
-            fn = lambda win: _conv(win, cfg["kernel"], cfg["shift"])
+            fn, size = (lambda win: _conv(win, cfg["kernel"], cfg["shift"])), 5 if len(cfg["kernel"]) == 25 else 3
         out_planes = []
         for c in range(3):
             plane = [p[c] for p in stage]
-            out_planes.append([fn(_window(plane, w, h, x, y))
+            out_planes.append([fn(_window(plane, w, h, x, y, size))
                                for y in range(h) for x in range(w)])
         out = list(zip(*out_planes))
     return [_point(px, cfg, cfg["post_grey"], cfg["post_thresh"]) for px in out]
 
+
+GAUSS_5X5 = (1, 4, 6, 4, 1, 4, 16, 24, 16, 4, 6, 24, 36, 24, 6, 4, 16, 24, 16, 4, 1, 4, 6, 4, 1)
+SIGNED_5X5 = (-3, 0, 2, -1, 1, 5, -2, 0, 7, -4, 0, 3, 9, -128, 127, 1, -6, 4, 0, -1, 2, 0, -5, 8, -2)
 
 # Each case overrides DEFAULT_CFG fields.
 GOLDEN_CASES = [
@@ -308,6 +310,11 @@ GOLDEN_CASES = [
                                          "post_thresh": True}),
     ("full chain conv", {"pre_grey": True, "spatial": 2, "kernel": (1, 2, 1, 2, 4, 2, 1, 2, 1),
                          "shift": 4, "post_grey": True, "post_thresh": True}),
+    # 5x5 kernels need a HIP build with KERNEL_SIZE 5
+    ("conv 5x5 gaussian", {"spatial": 2, "kernel": GAUSS_5X5, "shift": 8}),
+    ("conv 5x5 signed + post threshold", {"spatial": 2, "kernel": SIGNED_5X5, "shift": 2,
+                                          "post_thresh": True}),
+    ("conv 5x5 box + pre grey", {"pre_grey": True, "spatial": 2, "kernel": (1,) * 25, "shift": 5}),
 ]
 
 
@@ -340,6 +347,14 @@ def orientation_test(ser, opts):
     pixels[0] = (10, 10, 10)
     cfg = dict(DEFAULT_CFG, spatial=2, kernel=ORIENTATION_KERNEL, shift=0)
     return golden_case(ser, "conv orientation 3x3", 3, 3, pixels, cfg, opts)
+
+
+def orientation_test_5x5(ser, opts):
+    """Single bright corner pixel on a 5x5 frame with taps 1..25: reveals the 5x5 kernel orientation."""
+    pixels = [(0, 0, 0)] * 25
+    pixels[0] = (5, 5, 5)
+    cfg = dict(DEFAULT_CFG, spatial=2, kernel=tuple(range(1, 26)), shift=0)
+    return golden_case(ser, "conv orientation 5x5", 5, 5, pixels, cfg, opts)
 
 
 def golden_tests(ser, opts):
@@ -481,11 +496,14 @@ def main(argv=None):
             frame_read_test(ser, "frame read 2 pixels",   0, 2, [0x10, 0x20, 0x30, 0x40, 0x50, 0x60]),
             expect_response(ser, "frame read past end (bad arg)", [0x16, 0x01, 0x00, 0x00, 0x02], [0x16, 0x03]),
             expect_response(ser, "set kernel (box, shift 0)", [0x17, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0x00, 0x00], [0x17, 0x00]),
+            expect_response(ser, "set kernel 5x5 (box, shift 0)", [0x17, *[1] * 25, 0x00, 0x00], [0x17, 0x00]),
+            expect_response(ser, "set kernel 4x4 (bad length)", [0x17, *[1] * 16, 0x00, 0x00], [0x17, 0x01]),
             bad_checksum_test(ser),
         ]
         results += golden_tests(ser, opts)
         if selected("conv orientation", opts):
             results.append(orientation_test(ser, opts))
+            results.append(orientation_test_5x5(ser, opts))
     print(f"\n{sum(results)}/{len(results)} tests passed")
 
 

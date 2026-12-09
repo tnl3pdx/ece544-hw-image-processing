@@ -12,7 +12,8 @@
 //   - WLAST / RLAST agree with AWLEN / ARLEN
 //   - output pixels match a 2D golden model:
 //       pre point stage -> spatial stage -> post point stage,
-//       mirror-101 borders, row-major 3x3 kernel (tap 0 = top-left),
+//       mirror-101 borders (reflected again when the image is narrower than the window),
+//       row-major 3x3 or 5x5 kernel (tap 0 = top-left), Sobel always 3x3,
 //       convolution scaling as in the RTL (|acc| >> floor(log2(|sf|+1)),
 //       sign flipped when sf < 0, negative results clamp to 0),
 //       Sobel magnitude on unclamped gradients, greyscale = clamp(sum >> 8),
@@ -186,7 +187,8 @@ module hip_transform_ctrl_TB;
   // ---------------- Golden model state ----------------
   logic [23:0] img_in[0:MAX_PIX-1];
   logic [23:0] exp_px[0:MAX_PIX-1];
-  int kt[0:8];  // row-major kernel taps
+  int kt[0:24];  // row-major kernel taps, KS*KS used
+  int KS = 3;     // kernel size of the run, 3 or 5
   int gs_w[0:2] = '{77, 150, 29};  // RGB weights, R first (rgb register bytes)
   int SGX[0:8] = '{-1, 0, 1, -2, 0, 2, -1, 0, 1};
   int SGY[0:8] = '{-1, -2, -1, 0, 0, 0, 1, 2, 1};
@@ -213,12 +215,14 @@ module hip_transform_ctrl_TB;
     return neg ? -r : r;
   endfunction
 
-  // mirror-101 index with a single-sample degenerate case
+  // mirror-101 index, reflected repeatedly (numpy "reflect"); one sample maps to itself
   function automatic int mirror(input int i, input int n);
+    int p;
     if (n == 1) return 0;
-    else if (i < 0) return -i;
-    else if (i > n - 1) return 2 * (n - 1) - i;
-    else return i;
+    p = 2 * (n - 1);
+    i = i % p;
+    if (i < 0) i += p;
+    return (i > n - 1) ? p - i : i;
   endfunction
 
   // Point stage on one pixel: greyscale (clamp(sum >> 8)) then threshold, or threshold alone per channel
@@ -251,11 +255,14 @@ module hip_transform_ctrl_TB;
     return int'(v[8*c+:8]);
   endfunction
 
-  function automatic int win_sum(input int x, input int y, input int c, input int k[0:8]);
-    int s;
+  // n x n window sum around (x, y), k row-major
+  function automatic int win_sum(input int x, input int y, input int c, input int k[0:24],
+                                 input int n);
+    int s, h;
     s = 0;
-    for (int dy = -1; dy <= 1; dy++)
-    for (int dx = -1; dx <= 1; dx++) s += k[(dy+1)*3+(dx+1)] * px_at(x + dx, y + dy, c);
+    h = n / 2;
+    for (int dy = -h; dy <= h; dy++)
+    for (int dx = -h; dx <= h; dx++) s += k[(dy+h)*n+(dx+h)] * px_at(x + dx, y + dy, c);
     return s;
   endfunction
 
@@ -263,13 +270,20 @@ module hip_transform_ctrl_TB;
   function automatic logic [23:0] golden_px(input int x, input int y, input int sf);
     logic [23:0] o;
     int c, acc, gx, gy, ax, ay, mx, mn, t;
-    int kf[0:8];
+    int kf[0:24];
+    int sgx[0:24], sgy[0:24];
     o = '0;
+    sgx = '{default: 0};
+    sgy = '{default: 0};
+    for (int i = 0; i < 9; i++) begin
+      sgx[i] = SGX[i];
+      sgy[i] = SGY[i];
+    end
     case (g_spat)
       1: begin
         for (c = 0; c < 3; c++) begin
-          gx = scale_mag(win_sum(x, y, c, SGX), sf);
-          gy = scale_mag(win_sum(x, y, c, SGY), sf);
+          gx = scale_mag(win_sum(x, y, c, sgx, 3), sf);
+          gy = scale_mag(win_sum(x, y, c, sgy, 3), sf);
           ax = (gx < 0) ? -gx : gx;
           ay = (gy < 0) ? -gy : gy;
           mx = (ax > ay) ? ax : ay;
@@ -279,10 +293,11 @@ module hip_transform_ctrl_TB;
         end
       end
       2: begin
-        for (int i = 0; i < 9; i++)
-        kf[i] = kt[8-i];  // true convolution: kernel flipped 180 degrees
+        kf = '{default: 0};
+        for (int i = 0; i < KS * KS; i++)
+        kf[i] = kt[KS*KS-1-i];  // true convolution: kernel flipped 180 degrees
         for (c = 0; c < 3; c++) begin
-          acc = scale_mag(win_sum(x, y, c, kf), sf);
+          acc = scale_mag(win_sum(x, y, c, kf, KS), sf);
           o[8*c+:8] = (acc < 0) ? 8'd0 : (acc > 255) ? 8'd255 : acc[7:0];
         end
       end
@@ -444,7 +459,8 @@ module hip_transform_ctrl_TB;
 
   // ---------------- One transform run ----------------
   // alg:  0 passthrough, 1 greyscale, 2 greyscale + threshold, 3 sobel, 4 convolution (CTRL preset)
-  // ksel: 0 none, 1 gaussian 16 (sf=15), 2 sharpen (sf=0), 3 distinct taps (orientation)
+  // ksel: 0 none, 1 gaussian 16 (sf=15), 2 sharpen (sf=0), 3 distinct taps (orientation),
+  //       5x5: 4 gaussian 256 (sf=255), 5 distinct taps 1..25 (orientation), 6 signed mix
   // thrs: THRESHOLD register value
   task automatic run_case(input string name, input int alg, input int ksel, input int sf,
                           input bit bp, input int thrs = 0);
@@ -473,11 +489,16 @@ module hip_transform_ctrl_TB;
     g_post_thr = post_thr;
     g_thr      = thrs;
 
+    kt = '{default: 0};
+    KS = (ksel >= 4) ? 5 : 3;
     case (ksel)
-      1:       kt = '{1, 2, 1, 2, 4, 2, 1, 2, 1};
-      2:       kt = '{0, -1, 0, -1, 5, -1, 0, -1, 0};
-      3:       kt = '{1, 2, 3, 4, 5, 6, 7, 8, 9};
-      default: kt = '{0, 0, 0, 0, 0, 0, 0, 0, 0};
+      1: kt[0:8] = '{1, 2, 1, 2, 4, 2, 1, 2, 1};
+      2: kt[0:8] = '{0, -1, 0, -1, 5, -1, 0, -1, 0};
+      3: kt[0:8] = '{1, 2, 3, 4, 5, 6, 7, 8, 9};
+      4: kt = '{1, 4, 6, 4, 1, 4, 16, 24, 16, 4, 6, 24, 36, 24, 6, 4, 16, 24, 16, 4, 1, 4, 6, 4, 1};
+      5: for (int i = 0; i < 25; i++) kt[i] = i + 1;
+      6: kt = '{-3, 0, 2, -1, 1, 5, -2, 0, 7, -4, 0, 3, 9, -128, 127, 1, -6, 4, 0, -1, 2, 0, -5, 8, -2};
+      default: ;
     endcase
 
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) exp_px[y*W+x] = golden_px(x, y, sf);
@@ -495,12 +516,17 @@ module hip_transform_ctrl_TB;
     axil_write(A_RGB, 32'(gs_w[0]) | (32'(gs_w[1]) << 8) | (32'(gs_w[2]) << 16));
     axil_write(A_WIDTH, 32'(W));
     axil_write(A_HEIGHT, 32'(H));
-    axil_write(A_KSIZE, 32'd3);
+    axil_write(A_KSIZE, 32'(KS));
     axil_write(A_KSCALE, 32'(sf));
     axil_write(A_OPS, ops);
     if (ksel != 0) begin
       axil_write(A_KIDX, 32'd0);
-      for (int i = 0; i < 9; i++) axil_write(A_KDATA, 32'(kt[i]));
+      for (int i = 0; i < KS * KS; i++) axil_write(A_KDATA, 32'(kt[i]));
+    end
+    axil_read(A_KSIZE, rd);
+    if (rd[7:0] != {4'd5, 4'(KS)}) begin
+      $display("  [%s] KSIZE read back %h, expected max 5 and size %0d", name, rd[7:0], KS);
+      errs++;
     end
 
     // IRQ must be low before START
@@ -654,6 +680,9 @@ module hip_transform_ctrl_TB;
   endtask
 
   // ---------------- Stimulus ----------------
+  int small_w[] = '{1, 2, 2, 3, 4, 5, 1, 6};
+  int small_h[] = '{1, 2, 5, 3, 2, 1, 4, 3};
+
   initial begin : stimulus
     load_image(9, 7);
 
@@ -700,6 +729,28 @@ module hip_transform_ctrl_TB;
              90);
     run_pipe("64x48 conv sharpen, post thr", ops_of(0, 0, 2, 0, 1), 0, 0, 0, 2, 0, 1, 2, 0, 1'b1,
              128);
+
+    // 5x5 kernels (KSIZE 5)
+    run_case("5x5 gauss 64x48", 4, 4, 255, 1'b1);
+    run_case("5x5 orientation 64x48", 4, 5, 255, 1'b0);
+    run_pipe("5x5 signed, post grey+thr 64x48", ops_of(0, 0, 2, 1, 1), 0, 0, 0, 2, 1, 1, 6, 3,
+             1'b1, 60);
+    run_pipe("pre grey, 5x5 gauss, post thr 64x48", ops_of(1, 0, 2, 0, 1), 0, 1, 0, 2, 0, 1, 4,
+             255, 1'b0, 128);
+    load_image(9, 7);
+    run_case("5x5 orientation 9x7", 4, 5, 255, 1'b1);
+    run_case("5x5 signed 9x7", 4, 6, -4, 1'b0);
+    run_case("3x3 sharpen after 5x5", 4, 2, 0, 1'b0);
+
+    // images smaller than the window: borders reflect more than once
+    foreach (small_w[i]) begin
+      load_image(small_w[i], small_h[i]);
+      run_case($sformatf("5x5 orientation %0dx%0d", small_w[i], small_h[i]), 4, 5, 255, 1'b1);
+      run_case($sformatf("5x5 signed %0dx%0d", small_w[i], small_h[i]), 4, 6, 7, 1'b0);
+      run_case($sformatf("3x3 orientation %0dx%0d", small_w[i], small_h[i]), 4, 3, 63, 1'b0);
+      run_case($sformatf("sobel %0dx%0d", small_w[i], small_h[i]), 3, 0, 0, 1'b1);
+    end
+    load_image(64, 48);
 
     soft_reset_case("soft reset sobel 64x48", 3);
     run_case("after soft reset sobel", 3, 0, 0, 1'b1);

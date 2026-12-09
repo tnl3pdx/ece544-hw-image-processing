@@ -71,7 +71,8 @@ extern "C" {
 #define MBWB_HIP_OPS_POST_GREY     (1U << 4)
 #define MBWB_HIP_OPS_POST_THRESH   (1U << 5)
 
-#define MBWB_HIP_KERNEL_MAX        25U      /* 5x5 storage; only 3x3 is convolved */
+#define MBWB_HIP_KERNEL_MAX        25U      /* 5x5 storage */
+#define MBWB_HIP_KSIZE_MAX_SHIFT   4U       /* KERNEL_SIZE bits 7:4: largest size the build convolves */
 
 /* -------------------------------------------------------------------------- */
 /*  Return codes                                                              */
@@ -172,8 +173,9 @@ void MBWB_HIP_GetImageSize(u32 *width, u32 *height);
 /*  Convolution kernel                                                        */
 /* -------------------------------------------------------------------------- */
 
-int  MBWB_HIP_SetKernelSize(u32 n);     /* accepts 3 only */
+int  MBWB_HIP_SetKernelSize(u32 n);     /* 3, or 5 when the hardware supports it */
 u32  MBWB_HIP_GetKernelSize(void);
+u32  MBWB_HIP_GetKernelSizeMax(void);  /* 3 or 5, from the KERNEL_SIZE register */
 int  MBWB_HIP_SetKernelScale(s16 scale); /* −32768 to 32767 */
 s16  MBWB_HIP_GetKernelScale(void);     /* returns saved scale */
 int  MBWB_HIP_LoadKernel(const s8 *coeffs, u32 count);

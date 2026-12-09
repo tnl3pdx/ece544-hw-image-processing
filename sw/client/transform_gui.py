@@ -28,6 +28,14 @@ import transform as hip
 DEFAULT_PORT = "/dev/ttyUSB1"
 PLACEHOLDER = (640, 480)        # box shape before an image is loaded
 SETTINGS_FILE = Path.home() / ".config" / "fpga-transform-gui.json"
+KERNEL_LABELS = {"log5": "LoG", "motion5": "Motion"}
+
+
+def kernel_label(preset):
+    """Button text for a kernel preset: the name without its size suffix."""
+    return KERNEL_LABELS.get(preset, preset.rstrip("5").capitalize())
+
+
 WEIGHT_NAMES = {"bt601": "BT.601", "bt709": "BT.709", "average": "Average",
                 "red": "Red only", "green": "Green only", "blue": "Blue only"}
 
@@ -151,18 +159,31 @@ class TransformApp:
 
         # Side column: the spatial stage as buttons, and the point operations
         # before and after it as checkboxes that apply to every button.
-        transforms = [("Passthrough", {}), ("Sobel", {"spatial": 1})]
-        transforms += [(name.capitalize(), {"spatial": 2, "kernel": k, "scale": s})
-                       for name, (k, s) in hip.KERNEL_PRESETS.items() if name != "identity"]
-        self.side_inner = max(max(self.font.measure(t) for t, _ in transforms) + round(40 * S),
+        # Buttons sit two to a row: the basics, then a grid per kernel size.
+        groups = [(None, [("Passthrough", "Passthrough", {}), ("Sobel", "Sobel", {"spatial": 1})])]
+        for size in (3, 5):
+            groups.append((f"{size}×{size} kernels", [
+                (kernel_label(name), f"{kernel_label(name)} {size}×{size}",
+                 {"spatial": 2, "kernel": k, "scale": sc})
+                for name, (k, sc) in hip.KERNEL_PRESETS.items()
+                if name != "identity" and len(k) == size * size]))
+        label_w = max(self.font.measure(label) for _, items in groups for label, _, _ in items)
+        self.side_inner = max(2 * (label_w + round(28 * S)) + self.gap,
                               max(self.font.measure(f"Weights: {n} ▾") for n in WEIGHT_NAMES.values())
                               + round(36 * S),
                               self.heading.measure("Before the transform"), round(150 * S))
         self.side_w = self.side_inner + 2 * self.pad
 
         self.transform_title = text(anchor="nw", font=self.heading, text="Transform")
-        self.buttons = [button(name, lambda n=name, o=ops: self.run(n, **o), width=self.side_inner)
-                        for name, ops in transforms]
+        half = (self.side_inner - self.gap) // 2
+        self.buttons = []
+        self.button_groups = []         # (subheading item or None, buttons laid out two per row)
+        for title, items in groups:
+            row = [button(label, lambda n=name, o=ops: self.run(n, **o), width=half)
+                   for label, name, ops in items]
+            self.buttons += row
+            self.button_groups.append((title and text(anchor="nw", font=self.bold, fill=theme.ink_soft,
+                                                      text=title), row))
         self.check_groups = []
         for title, grey, thresh in [("Before the transform", self.pre_grey, self.pre_thresh),
                                     ("After the transform", self.post_grey, self.post_thresh)]:
@@ -227,7 +248,7 @@ class TransformApp:
         self.trace(self.status_var, self.show_status)
 
         # Never shrink so far that the side column's controls are cut off.
-        side_h = self.layout_side(0, 0) + self.pad
+        side_h = self.layout_side(0, 0) + 2 * self.pad
         min_h = 4 * self.M + self.top_h + side_h + self.status_h
         top_min = (self.open_btn.size[0] + round(160 * S) + theme_w + self.font.measure("Port:")
                    + self.port_entry.winfo_reqwidth() + self.save_btn.size[0] + 7 * self.pad)
@@ -310,9 +331,15 @@ class TransformApp:
         c, S = self.canvas, self.S
         c.coords(self.transform_title, x, y)
         y += self.heading.metrics("linespace") + self.gap
-        for b in self.buttons:
-            b.place(x, y)
-            y += self.btn_h + self.gap
+        half = (self.side_inner - self.gap) // 2
+        for title, row in self.button_groups:
+            if title:
+                y += round(4 * S)
+                c.coords(title, x, y)
+                y += self.bold.metrics("linespace") + self.gap
+            for i, b in enumerate(row):
+                b.place(x + (i % 2) * (half + self.gap), y + (i // 2) * (self.btn_h + self.gap))
+            y += (len(row) + 1) // 2 * (self.btn_h + self.gap)
         for title, checks in self.check_groups:
             y += round(10 * S)
             c.coords(title, x, y)

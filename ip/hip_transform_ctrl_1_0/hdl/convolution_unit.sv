@@ -22,7 +22,7 @@ module convolution_unit #(
     input logic stall,
     // signal to read a new value into the pipeline
     input logic start,
-    // input kernel
+    // input kernel; must not change while the unit is busy (it is read chunk by chunk)
     input logic signed [COLOR_BITS-1:0] kernel[ARR_LEN-1:0],
     // input scaling factor. factor is 1/(n+1) for positive n and 1/n for
     // negative n
@@ -51,10 +51,11 @@ module convolution_unit #(
   localparam MULT_CHUNK = ARR_LEN / NCYCLES;
   localparam MULT_REMAINDER = ARR_LEN % NCYCLES;
 
-  // lane i reads index i; both arrays shift by MULT_CHUNK each cycle
-  logic [COLOR_BITS-1:0] colors_sh[ARR_LEN-1:0];
-  // kernel_sh[j] = kernel[j] (row-major), shifted in step with colors_sh
-  logic signed [COLOR_BITS-1:0] kernel_sh[ARR_LEN-1:0];
+  // colors captured at start; chunk s (taps s*MULT_CHUNK ..) is read at stage s
+  logic [COLOR_BITS-1:0] colors_cap[ARR_LEN-1:0];
+  logic [COLOR_BITS-1:0] next_color[MULT_CHUNK];
+  logic signed [COLOR_BITS-1:0] next_kernel[MULT_CHUNK];
+
 
   // operand registers feed the multiplier directly so the DSP inputs have no mux
   logic [COLOR_BITS-1:0] op_color[MULT_CHUNK];
@@ -88,6 +89,21 @@ module convolution_unit #(
 
   logic busy;
   logic [CYCLE_BITS-1:0] stage;
+
+  // operands of the chunk numbered by the current stage (zero past the last tap)
+  always_comb begin
+    for (int i = 0; i < MULT_CHUNK; i++) begin
+      next_color[i]  = '0;
+      next_kernel[i] = '0;
+      for (int st = 1; st * MULT_CHUNK + i < ARR_LEN; st++) begin
+        if (stage == CYCLE_BITS'(st)) begin
+          next_color[i]  = colors_cap[st*MULT_CHUNK+i];
+          next_kernel[i] = kernel[st*MULT_CHUNK+i];
+        end
+      end
+    end
+  end
+
   // stage at which the accumulators hold the full sum (last product is added one stage earlier)
   localparam int ACC_DONE   = (MULT_REMAINDER == 0) ? NCYCLES + 2 : NCYCLES + 3;
   // stage at which the clamped output is registered
@@ -128,10 +144,7 @@ module convolution_unit #(
         op_color[i] <= '0;
         op_kernel[i] <= '0;
       end
-      for (int i = 0; i < ARR_LEN; i++) begin
-        colors_sh[i] <= '0;
-        kernel_sh[i] <= '0;
-      end
+      for (int i = 0; i < ARR_LEN; i++) colors_cap[i] <= '0;
       sum_reg <= '0;
       mag_reg <= '0;
       neg_reg <= 1'b0;
@@ -163,15 +176,7 @@ module convolution_unit #(
           op_color[i] <= colors[i];
           op_kernel[i] <= kernel[i];
         end
-        for (int j = 0; j < ARR_LEN; j++) begin
-          if (j + MULT_CHUNK < ARR_LEN) begin
-            colors_sh[j] <= colors[j+MULT_CHUNK];
-            kernel_sh[j] <= kernel[j+MULT_CHUNK];
-          end else begin
-            colors_sh[j] <= '0;
-            kernel_sh[j] <= '0;
-          end
-        end
+        for (int j = 0; j < ARR_LEN; j++) colors_cap[j] <= colors[j];
         stage <= 1;
         busy  <= 1'b1;
       end else if (finish_op) begin
@@ -195,17 +200,8 @@ module convolution_unit #(
             products[i] <= signed'({1'b0, op_color[i]}) * op_kernel[i];
           end
           for (int i = 0; i < MULT_CHUNK; i++) begin
-            op_color[i]  <= colors_sh[i];
-            op_kernel[i] <= kernel_sh[i];
-          end
-          for (int j = 0; j < ARR_LEN; j++) begin
-            if (j + MULT_CHUNK < ARR_LEN) begin
-              colors_sh[j] <= colors_sh[j+MULT_CHUNK];
-              kernel_sh[j] <= kernel_sh[j+MULT_CHUNK];
-            end else begin
-              colors_sh[j] <= '0;
-              kernel_sh[j] <= '0;
-            end
+            op_color[i]  <= next_color[i];
+            op_kernel[i] <= next_kernel[i];
           end
         end
         stage <= stage + 1;

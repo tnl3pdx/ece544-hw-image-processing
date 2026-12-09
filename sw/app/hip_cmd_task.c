@@ -131,18 +131,21 @@ static void cmd_frame_read(const uint8_t *a)
     }
 }
 
-/* SET_KERNEL: args are 9 signed coefficients, then the 2-byte integer scale */
-static uint8_t cmd_set_kernel(const uint8_t *a)
+/* SET_KERNEL: args are size*size signed coefficients, then the 2-byte integer scale */
+static uint8_t cmd_set_kernel(const uint8_t *a, uint32_t size)
 {
     uint8_t status;
-
+    uint32_t n = size * size;
     int16_t scale;
 
-    scale = (int16_t)a[KERNEL_COEFFS] + 
-            ((int16_t)a[KERNEL_COEFFS+1] <<8);
+    scale = (int16_t)((uint16_t)a[n] | ((uint16_t)a[n + 1u] << 8));
 
     xSemaphoreTake(xHwMutex, portMAX_DELAY);
-    status = (hip_set_kernel(a, scale) == XST_SUCCESS) ? ST_OK : ST_HW_ERROR;
+    if (size > hip_kernel_size_max()) {
+        status = ST_BAD_ARG;             /* this HIP build cannot convolve a 5x5 kernel */
+    } else {
+        status = (hip_set_kernel(a, size, scale) == XST_SUCCESS) ? ST_OK : ST_HW_ERROR;
+    }
     xSemaphoreGive(xHwMutex);
     return status;
 }
@@ -257,11 +260,14 @@ void vCmdTask(void *pvParameters)
                 break;
 
             case OP_SET_KERNEL:
-                if (f.len != 12u) {
+                /* opcode + coefficients + 2-byte scale; the length gives the size */
+                if (f.len == 1u + KERNEL_COEFFS_3X3 + 2u) {
+                    status = cmd_set_kernel(&f.data[1], 3u);
+                } else if (f.len == 1u + KERNEL_COEFFS_5X5 + 2u) {
+                    status = cmd_set_kernel(&f.data[1], 5u);
+                } else {
                     status = ST_BAD_LENGTH;
-                    break;
                 }
-                status = cmd_set_kernel(&f.data[1]);
                 break;
 
             default:

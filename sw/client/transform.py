@@ -20,10 +20,11 @@ Options:
   --scale=<N>          Convolution KERNEL_SCALE, a signed 16-bit value.
   --weights=<W>        Greyscale weights, a preset or R,G,B. [default: bt601]
 
-<kernel> is either a preset name or nine integers from -128 to 127 in
-row-major order, separated by commas, for example 0,-1,0,-1,4,-1,0,-1,0.
+<kernel> is either a preset name, or 9 (3x3) or 25 (5x5) integers from
+-128 to 127 in row-major order, separated by commas, for example
+0,-1,0,-1,4,-1,0,-1,0. 5x5 kernels need the KERNEL_SIZE 5 hardware build.
 
-Kernel presets (rows separated by /, default scale in brackets):
+3x3 kernel presets (rows separated by /, default scale in brackets):
   identity   0  0  0 /  0  1  0 /  0  0  0   [0]
   box        1  1  1 /  1  1  1 /  1  1  1   [8, divides by 8]
   gaussian   1  2  1 /  2  4  2 /  1  2  1   [15, divides by 16]
@@ -31,6 +32,13 @@ Kernel presets (rows separated by /, default scale in brackets):
   edge      -1 -1 -1 / -1  8 -1 / -1 -1 -1   [0]
   laplacian  0 -1  0 / -1  4 -1 /  0 -1  0   [0]
   emboss    -2 -1  0 / -1  1  1 /  0  1  2   [0]
+
+5x5 kernel presets (default scale in brackets):
+  gaussian5  binomial blur, 1 4 6 4 1 by 1 4 6 4 1       [255, divides by 256]
+  motion5    horizontal motion blur, middle row 1 2 2 2 1 [7, divides by 8]
+  sharpen5   original plus a quarter of log5             [3, divides by 4]
+  log5       Laplacian of Gaussian (Mexican hat) edges   [0]
+  emboss5    wide emboss, -1 above-left to 1 below-right [0]
 
 The scale applies only to convolve and is sent to the board as is. A
 value s >= 0 divides the result by s + 1, rounded down to a power of 2.
@@ -85,6 +93,31 @@ KERNEL_PRESETS = {
     "edge":      ((-1, -1, -1, -1, 8, -1, -1, -1, -1), 0),
     "laplacian": ((0, -1, 0, -1, 4, -1, 0, -1, 0), 0),
     "emboss":    ((-2, -1, 0, -1, 1, 1, 0, 1, 2), 0),
+    "gaussian5": ((1, 4, 6, 4, 1,
+                   4, 16, 24, 16, 4,
+                   6, 24, 36, 24, 6,
+                   4, 16, 24, 16, 4,
+                   1, 4, 6, 4, 1), 255),
+    "motion5":   ((0, 0, 0, 0, 0,
+                   0, 0, 0, 0, 0,
+                   1, 2, 2, 2, 1,
+                   0, 0, 0, 0, 0,
+                   0, 0, 0, 0, 0), 7),
+    "sharpen5":  ((0, 0, -1, 0, 0,
+                   0, -1, -2, -1, 0,
+                   -1, -2, 20, -2, -1,
+                   0, -1, -2, -1, 0,
+                   0, 0, -1, 0, 0), 3),
+    "log5":      ((0, 0, -1, 0, 0,
+                   0, -1, -2, -1, 0,
+                   -1, -2, 16, -2, -1,
+                   0, -1, -2, -1, 0,
+                   0, 0, -1, 0, 0), 0),
+    "emboss5":   ((-1, -1, -1, -1, 0,
+                   -1, -1, -1, 0, 1,
+                   -1, -1, 1, 1, 1,
+                   -1, 0, 1, 1, 1,
+                   0, 1, 1, 1, 1), 0),
 }
 
 # name: (R, G, B) greyscale weights; keep in step with the table in the docstring.
@@ -207,7 +240,12 @@ def configure(ser, w, h, cfg):
     """Send SET_RGB, SET_THRESHOLD, SET_KERNEL, SET_PIPELINE, SET_SIZE and FRAME_BEGIN."""
     command(ser, "set rgb", [0x11, *cfg["rgb"]])
     command(ser, "set threshold", [0x10, cfg["threshold"]])
-    command(ser, "set kernel", [0x17, *cfg["kernel"], *cfg["scale"].to_bytes(2, "little", signed=True)])
+    try:
+        command(ser, "set kernel", [0x17, *cfg["kernel"], *cfg["scale"].to_bytes(2, "little", signed=True)])
+    except HipError as e:
+        if len(cfg["kernel"]) == 25 and "status" in str(e):
+            raise HipError(f"{e}; 5x5 kernels need the KERNEL_SIZE 5 bitstream and matching firmware") from e
+        raise
     command(ser, "set pipeline", [0x18, pipeline_byte(cfg)])
     command(ser, "set size", [0x13, w & 0xFF, w >> 8, h & 0xFF, h >> 8])
     command(ser, "frame begin", [0x14])
@@ -310,9 +348,9 @@ def parse_kernel(text):
         kernel = tuple(int(p, 0) for p in parts)
     except ValueError:
         sys.exit(f"<kernel> must be a preset ({', '.join(KERNEL_PRESETS)}) "
-                 f"or nine integers, got {text!r}")
-    if len(kernel) != 9:
-        sys.exit(f"<kernel> must have nine values, got {len(kernel)}")
+                 f"or 9 or 25 integers, got {text!r}")
+    if len(kernel) not in (9, 25):
+        sys.exit(f"<kernel> must have 9 (3x3) or 25 (5x5) values, got {len(kernel)}")
     if not all(-128 <= k <= 127 for k in kernel):
         sys.exit("<kernel> values must be -128..127")
     return kernel, 0

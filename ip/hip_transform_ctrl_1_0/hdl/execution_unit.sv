@@ -6,8 +6,12 @@ module execution_unit #(
     parameter int IMAGE_WIDTH_BITS = 11,
     parameter int IMAGE_HEIGHT_BITS = 11,
     parameter int NUM_LANES = 7,
+    // Multipliers per convolution unit. A unit spends about ARR_LEN / CONV_MULTS
+    // cycles per pixel, so a larger kernel costs time instead of DSPs.
+    parameter int CONV_MULTS = 3,
 
-    localparam int ARR_LEN = KERNEL_SIZE * KERNEL_SIZE
+    localparam int ARR_LEN = KERNEL_SIZE * KERNEL_SIZE,
+    localparam int CONV_NCYCLES = ARR_LEN / CONV_MULTS
 ) (
     // Clock and Reset
     input logic clk,
@@ -40,14 +44,21 @@ module execution_unit #(
 
   localparam int NUM_CH = 3;
 
+  // Sobel is always 3x3; it reads the centre of a larger window.
+  localparam int SB_SIZE = 3;
+  localparam int SB_LEN = SB_SIZE * SB_SIZE;
+  localparam int SB_OFF = KERNEL_SIZE / 2 - SB_SIZE / 2;
+
   // Sobel kernels, element i pairs with colors[i] (row-major window)
-  localparam logic signed [COLOR_BITS-1:0] SOBEL_GX[ARR_LEN-1:0] = '{-1, 0, 1, -2, 0, 2, -1, 0, 1};
-  localparam logic signed [COLOR_BITS-1:0] SOBEL_GY[ARR_LEN-1:0] = '{-1, -2, -1, 0, 0, 0, 1, 2, 1};
+  localparam logic signed [COLOR_BITS-1:0] SOBEL_GX[SB_LEN-1:0] = '{-1, 0, 1, -2, 0, 2, -1, 0, 1};
+  localparam logic signed [COLOR_BITS-1:0] SOBEL_GY[SB_LEN-1:0] = '{-1, -2, -1, 0, 0, 0, 1, 2, 1};
 
   typedef logic [COLOR_BITS-1:0] window_t[ARR_LEN];
+  typedef logic [COLOR_BITS-1:0] sb_window_t[SB_LEN];
 
   // Matrix Variables
   window_t window_array[NUM_CH];
+  sb_window_t sb_window_array[NUM_CH];
   logic [ARR_LEN-1:0][DATA_WIDTH-1:0] window;
 
   logic window_valid;
@@ -72,6 +83,11 @@ module execution_unit #(
       for (int i = 0; i < ARR_LEN; i++) begin
         window_array[ch][i] = window_q[i][(ch*COLOR_BITS)+:COLOR_BITS];
       end
+      for (int r = 0; r < SB_SIZE; r++) begin
+        for (int c = 0; c < SB_SIZE; c++) begin
+          sb_window_array[ch][r*SB_SIZE+c] = window_array[ch][(r+SB_OFF)*KERNEL_SIZE+c+SB_OFF];
+        end
+      end
     end
   end
 
@@ -81,6 +97,7 @@ module execution_unit #(
   // Forward the resolution widths so the window's counters match the port widths
   sliding_window_2d #(
       .DATA_WIDTH(DATA_WIDTH),
+      .KERNEL_SIZE(KERNEL_SIZE),
       .IMAGE_WIDTH_BITS(IMAGE_WIDTH_BITS),
       .IMAGE_HEIGHT_BITS(IMAGE_HEIGHT_BITS)
   ) sw_2d (
@@ -157,6 +174,7 @@ module execution_unit #(
             .COLOR_BITS  (COLOR_BITS),
             .KERNEL_SIZE (KERNEL_SIZE),
             .SCALING_BITS(SCALING_BITS),
+            .NCYCLES     (CONV_NCYCLES),
             .ABS_OUTPUT  (1'b0)
         ) cc_conv_unit (
             .clk(clk),
@@ -180,7 +198,7 @@ module execution_unit #(
       for (gen_lane = 0; gen_lane < NUM_LANES; gen_lane++) begin : gen_sb_lane
         convolution_unit #(
             .COLOR_BITS  (COLOR_BITS),
-            .KERNEL_SIZE (KERNEL_SIZE),
+            .KERNEL_SIZE (SB_SIZE),
             .SCALING_BITS(SCALING_BITS),
             .ABS_OUTPUT  (1'b1)
         ) sb_gx_conv_unit (
@@ -190,14 +208,14 @@ module execution_unit #(
             .start(sb_start[gen_lane]),
             .kernel(SOBEL_GX),
             .scaling_factor(scaling_factor),
-            .colors(window_array[gen_ch]),
+            .colors(sb_window_array[gen_ch]),
             .unclamped_color(sb_gx_output[gen_lane][gen_ch]),
             .valid(sb_gx_valid[gen_lane][gen_ch]),
             .ready(sb_gx_ready[gen_lane][gen_ch])
         );
         convolution_unit #(
             .COLOR_BITS  (COLOR_BITS),
-            .KERNEL_SIZE (KERNEL_SIZE),
+            .KERNEL_SIZE (SB_SIZE),
             .SCALING_BITS(SCALING_BITS),
             .ABS_OUTPUT  (1'b1)
         ) sb_gy_conv_unit (
@@ -207,7 +225,7 @@ module execution_unit #(
             .start(sb_start[gen_lane]),
             .kernel(SOBEL_GY),
             .scaling_factor(scaling_factor),
-            .colors(window_array[gen_ch]),
+            .colors(sb_window_array[gen_ch]),
             .unclamped_color(sb_gy_output[gen_lane][gen_ch]),
             .valid(sb_gy_valid[gen_lane][gen_ch]),
             .ready(sb_gy_ready[gen_lane][gen_ch])
