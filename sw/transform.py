@@ -219,7 +219,7 @@ def download(ser, total):
 
 
 def transform(ser, img, cfg):
-    """Run one RGB image through the board and return the processed image."""
+    """Run one RGB image through the board; return (processed image, (upload, process, download) seconds)."""
     w, h = img.size
     configure(ser, w, h, cfg)
 
@@ -231,8 +231,7 @@ def transform(ser, img, cfg):
     raw = download(ser, w * h)
     t3 = time.perf_counter()
 
-    print(f"upload {t1 - t0:.2f} s | process {t2 - t1:.2f} s | download {t3 - t2:.2f} s")
-    return Image.frombytes("RGB", (w, h), raw)
+    return Image.frombytes("RGB", (w, h), raw), (t1 - t0, t2 - t1, t3 - t2)
 
 
 # --- command line ----------------------------------------------------------
@@ -333,12 +332,13 @@ def main(argv=None):
         with serial.Serial(args["--port"], BAUD, timeout=0.2) as ser:
             time.sleep(0.5)
             command(ser, "ping", [0x01])
-            result = transform(ser, img, cfg)
+            result, times = transform(ser, img, cfg)
     except serial.SerialException as e:
         sys.exit(f"serial port: {e}")
     except HipError as e:
         sys.exit(f"board error: {e}")
 
+    print("upload {:.2f} s | process {:.2f} s | download {:.2f} s".format(*times))
     result.save(out_path)
     print(f"saved {out_path}")
 
