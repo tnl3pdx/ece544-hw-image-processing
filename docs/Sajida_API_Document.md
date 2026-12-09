@@ -94,7 +94,7 @@ Used by the firmware or by test code to read and write the HIP control registers
 | 0x0C | STATUS | RO | 0 BUSY, 1 DONE (sticky, same as IRQ bit 0), 2 ERROR, 3 KERNEL_ACK |
 | 0x10 | IMG_WIDTH | R/W | 31:0 |
 | 0x14 | IMG_HEIGHT | R/W | 31:0 |
-| 0x18 | KERNEL_SIZE | R/W | 3:0 |
+| 0x18 | KERNEL_SIZE | R/W | 3:0 size (3 or 5). 7:4 read only: largest size the build convolves (0 on older builds, meaning 3). |
 | 0x1C | KERNEL_SCALE | R/W | 15:0 signed |
 | 0x20 | KERNEL_INDEX | R/W | 4:0 |
 | 0x24 | KERNEL_DATA | R/W | 7:0, signed. Index advances after each write. |
@@ -126,8 +126,9 @@ START and SOFT_RESET read back as 0. Writes to START, SOFT_RESET, and KERNEL_DAT
 | `MBWB_HIP_ReadSettings(&s)` | Read all settings into a struct | none |
 | `MBWB_HIP_SetImageSize(w, h)` | Set IMG_WIDTH and IMG_HEIGHT | OK or ERR_BUSY |
 | `MBWB_HIP_GetImageSize(&w, &h)` | Read image size | none |
-| `MBWB_HIP_SetKernelSize(n)` | Set KERNEL_SIZE. Accepts 3 only (3x3). | OK, ERR_ARG, ERR_BUSY |
+| `MBWB_HIP_SetKernelSize(n)` | Set KERNEL_SIZE. Accepts 3, or 5 when `MBWB_HIP_GetKernelSizeMax()` is 5. | OK, ERR_ARG, ERR_BUSY |
 | `MBWB_HIP_GetKernelSize()` | Read KERNEL_SIZE | value |
+| `MBWB_HIP_GetKernelSizeMax()` | Largest kernel the hardware convolves, from KERNEL_SIZE bits 7:4 | 3 or 5 |
 | `MBWB_HIP_SetKernelScale(s)` | Set KERNEL_SCALE divisor to s if s<0. If s>=0 then sets divisor to s+1. Divisor is rounded down to closest power of 2.| OK, ERR_ARG, ERR_BUSY |
 | `MBWB_HIP_GetKernelScale()` | Read s back from KERNEL_SCALE | s |
 | `MBWB_HIP_LoadKernel(coeffs, count)` | Write n×n coefficients from index 0 | OK, ERR_ARG, ERR_BUSY, ERR_TIMEOUT |
@@ -166,7 +167,9 @@ The transform controller's DDR transfers (AXI4 master, bursts) are not part of t
 - `MBWB_HIP_ReadSettings` reports the last CTRL.ALGORITHM preset. While CUSTOM is set, that value does not describe the pipeline.
 - ALGORITHM writes are not blocked while BUSY in the current slave logic. The driver checks BUSY before writing them.
 - Algorithm 2 enables greyscale and threshold together, so threshold works without selecting algorithm 1. Output is 0x00 or 0xFF per channel. RGB holds the greyscale weights, so set them before use.
-- `MBWB_HIP_SetKernelSize` accepts 3 only. The hardware stores up to 25 coefficients, but only the 3x3 kernel is convolved.
+- The IP parameter KERNEL_SIZE (default 5) sets the largest kernel. With KERNEL_SIZE 5, a 5x5 kernel uses all 25 coefficients. A 3x3 kernel (KERNEL_SIZE register 3) uses coefficients 0 to 8, which the hardware places in the centre of the 5x5 window with zeros around it, so the result matches a 3x3 window. Sobel is always 3x3.
+- Borders mirror without repeating the edge pixel (mirror-101). When the image is narrower than the window, the reflection repeats, as numpy's `reflect` mode does.
+- UART `SET_KERNEL` (0x17) takes 9 coefficients and a 2-byte scale (length 12) for 3x3, or 25 coefficients and a 2-byte scale (length 28) for 5x5. A 5x5 kernel on a 3x3-only build returns BAD_ARG.
 
 ## Part 4: Test status
 

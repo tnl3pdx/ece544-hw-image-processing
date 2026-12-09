@@ -224,7 +224,8 @@ void MBWB_HIP_GetImageSize(u32 *width, u32 *height)
 
 int MBWB_HIP_SetKernelSize(u32 n)
 {
-    if (n != 3U) {                      /* only 3x3 is implemented in the RTL */
+    /* 3x3 always works; 5x5 needs a build with KERNEL_SIZE 5 */
+    if (n != 3U && !(n == 5U && MBWB_HIP_GetKernelSizeMax() >= 5U)) {
         return MBWB_HIP_ERR_ARG;
     }
     if (MBWB_HIP_IsBusy()) {
@@ -237,6 +238,12 @@ int MBWB_HIP_SetKernelSize(u32 n)
 u32 MBWB_HIP_GetKernelSize(void)
 {
     return MBWB_HIP_ReadReg(MBWB_HIP_REG_KERNEL_SIZE) & 0xFU;
+}
+
+u32 MBWB_HIP_GetKernelSizeMax(void)
+{
+    u32 max = (MBWB_HIP_ReadReg(MBWB_HIP_REG_KERNEL_SIZE) >> MBWB_HIP_KSIZE_MAX_SHIFT) & 0xFU;
+    return (max == 0U) ? 3U : max;      /* older builds read 0 here and are 3x3 only */
 }
 
 int MBWB_HIP_SetKernelScale(s16 scale)

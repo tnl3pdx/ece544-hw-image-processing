@@ -9,7 +9,7 @@ module hip_transform_ctrl #
         parameter integer COLOR_BITS = 8,
         parameter integer COLORS = 3,
         parameter integer SCALING_BITS = 16,
-        parameter integer KERNEL_SIZE = 3,
+        parameter integer KERNEL_SIZE = 5,                // ours: largest convolution kernel, 3 or 5
 
     // Parameters of Axi Slave Bus Interface S00_AXI
     parameter integer C_S00_AXI_DATA_WIDTH  = 32,
@@ -117,7 +117,7 @@ module hip_transform_ctrl #
     localparam integer C_TRANSACTIONS_NUM = clogb2(C_M00_AXI_BURST_LEN-1);
 
     // ours: derived constants (COLOR_BITS, COLORS, KERNEL_SIZE, SCALING_BITS are module parameters above)
-    localparam integer ARR_LEN           = KERNEL_SIZE * KERNEL_SIZE;   // ours: taps used by the core (9 for KERNEL_SIZE 3)
+    localparam integer ARR_LEN           = KERNEL_SIZE * KERNEL_SIZE;   // ours: taps used by the core (25 for KERNEL_SIZE 5); the slave stores 25, so 3 or 5 only
     localparam integer PL_DATA_WIDTH     = COLOR_BITS * COLORS;
     localparam integer IMAGE_WIDTH_BITS  = $clog2(MAX_IMAGE_WIDTH + 1);
     localparam integer IMAGE_HEIGHT_BITS = $clog2(MAX_IMAGE_HEIGHT + 1);
@@ -181,6 +181,7 @@ module hip_transform_ctrl #
 
 // Instantiation of Axi Bus Interface S00_AXI
     hip_transform_ctrl_slave_lite_v1_0_S00_AXI # (
+        .KERNEL_SIZE_MAX(KERNEL_SIZE),
         .C_S_AXI_DATA_WIDTH(C_S00_AXI_DATA_WIDTH),
         .C_S_AXI_ADDR_WIDTH(C_S00_AXI_ADDR_WIDTH)
     ) hip_transform_ctrl_slave_lite_v1_0_S00_AXI_inst (
@@ -334,7 +335,25 @@ module hip_transform_ctrl #
     assign en_conv         = (spatial == 2'd2);                        // ours: convolution select, excludes sobel
     assign en_gs_post      = pipe_custom & pipe_ops[4];                // ours: custom only
     assign en_thrs_post    = pipe_custom & pipe_ops[5];                // ours: custom only
-    assign kernel_taps     = kernel_flat[ARR_LEN*COLOR_BITS-1:0];      // ours: core uses taps 0..8 (row-major 3x3)
+    // ours: kernel taps for the core. KSIZE == KERNEL_SIZE uses the stored
+    // coefficients as they are (row-major). Any other KSIZE is a 3x3 kernel in
+    // coefficients 0..8, placed in the centre of the window with zeros around it,
+    // which gives the same result as a 3x3 window.
+    localparam integer K_OFF = KERNEL_SIZE / 2 - 1;                    // ours: first row/column of the 3x3 centre
+    genvar kt;
+    generate
+        for (kt = 0; kt < ARR_LEN; kt = kt + 1) begin : g_taps
+            if (kt / KERNEL_SIZE >= K_OFF && kt / KERNEL_SIZE < K_OFF + 3 &&
+                kt % KERNEL_SIZE >= K_OFF && kt % KERNEL_SIZE < K_OFF + 3) begin : g_centre
+                assign kernel_taps[kt*COLOR_BITS +: COLOR_BITS] = (kernel_size == KERNEL_SIZE)
+                    ? kernel_flat[kt*COLOR_BITS +: COLOR_BITS]
+                    : kernel_flat[((kt / KERNEL_SIZE - K_OFF) * 3 + kt % KERNEL_SIZE - K_OFF)*COLOR_BITS +: COLOR_BITS];
+            end else begin : g_edge
+                assign kernel_taps[kt*COLOR_BITS +: COLOR_BITS] = (kernel_size == KERNEL_SIZE)
+                    ? kernel_flat[kt*COLOR_BITS +: COLOR_BITS] : {COLOR_BITS{1'b0}};
+            end
+        end
+    endgenerate
     // ---------------- end HIP glue ----------------
 
     // ---------------- transform_ctrl (Puryfy's, not commented) ----------------

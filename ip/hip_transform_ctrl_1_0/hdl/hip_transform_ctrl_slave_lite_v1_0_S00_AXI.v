@@ -3,7 +3,7 @@
     module hip_transform_ctrl_slave_lite_v1_0_S00_AXI #
     (
         // Users to add parameters here
-
+        parameter integer KERNEL_SIZE_MAX = 3,   // ours: reported in KSIZE bits 7:4
         // User parameters ends
         // Do not modify the parameters beyond this line
 
@@ -405,6 +405,8 @@
 	// ours: STATUS, read only; DONE is sticky and follows irq_r until cleared at 0x30
 	wire [31:0] status_word = {28'd0, kack, core_error, irq_r, core_busy};
 
+	localparam [3:0] KSIZE_MAX = KERNEL_SIZE_MAX;   // ours: KSIZE read-back bits 7:4
+
 	// ours: convolution kernel storage, 25 signed 8-bit coefficients
 	reg signed [7:0] kreg [0:24];             // ours
 	reg [4:0]        kidx;                    // ours: index of the next coefficient to write
@@ -453,7 +455,7 @@
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h3)  ? status_word :                // ours
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h4)  ? slv_reg4 :                   // ours
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h5)  ? slv_reg5 :                   // ours
-	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h6)  ? slv_reg6 :                   // ours
+	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h6)  ? {24'd0, KSIZE_MAX, slv_reg6[3:0]} : // ours: bits 7:4 = largest kernel
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h7)  ? slv_reg7 :                   // ours: returns full 32 bits, so KSCALE reads back as written
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h8)  ? {27'd0, kidx} :              // ours
 	    (axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 4'h9)  ? kdat_rd :                    // ours

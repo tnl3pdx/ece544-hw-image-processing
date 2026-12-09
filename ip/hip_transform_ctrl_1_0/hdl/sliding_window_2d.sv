@@ -192,73 +192,127 @@ module sliding_window_2d #(
 
   end
 
-  // Edge flags for the next window position (3x3 kernel, CENTER == 1).
-  int width_m1, height_m1, height_m2;
+  // Mirror-101 borders. The window shown next cycle is centred on the next
+  // column/row; lo/hi are how far that centre is from each image edge,
+  // saturated at CENTER because only the nearest CENTER pixels can need
+  // mirroring. They come from equality compares against registered edge
+  // constants, so the path from x/y stays short.
+  localparam int DW = $clog2(CENTER + 1) + 1;   // bits for a distance 0..CENTER
+
+  // w_edge[i] = image_width - 1 - i, h_edge[i] = image_height - 1 - i
+  logic signed [IMAGE_WIDTH_BITS+1:0] w_edge[CENTER+1];
+  logic signed [IMAGE_HEIGHT_BITS+1:0] h_edge[CENTER+1];
+  logic [DW-1:0] w_sat, h_sat;    // sat(width - 1), sat(height - 1)
   always_ff @(posedge clk) begin
-    width_m1  <= int'(image_width) - 1;
-    height_m1 <= int'(image_height) - 1;
-    height_m2 <= int'(image_height) - 2;
+    for (int i = 0; i <= CENTER; i++) begin
+      w_edge[i] <= $signed({2'b0, image_width}) - 1 - i;
+      h_edge[i] <= $signed({2'b0, image_height}) - 1 - i;
+    end
+    w_sat <= (image_width > CENTER) ? DW'(CENTER) : (image_width == 0) ? '0 : DW'(image_width - 1);
+    h_sat <= (image_height > CENTER) ? DW'(CENTER) : (image_height == 0) ? '0 : DW'(image_height - 1);
   end
 
-  logic one_col, one_row;
-  assign one_col = (image_width == 1);
-  assign one_row = (image_height == 1);
+  logic x_mid, next_row;
+  assign x_mid    = (state == GENERATING) && (x != 0) && (x != image_width);   // centre moves to column x
+  assign next_row = (state == GENERATING) && (x == image_width);               // centre moves to (0, y+1)
 
-  logic col_left_nxt, col_right_nxt, row_top_nxt, row_bot_nxt;
+  logic [DW-1:0] col_lo, col_hi, row_lo, row_hi;
   always_comb begin
-    col_left_nxt  = 1'b0;
-    col_right_nxt = 1'b0;
-    row_top_nxt   = (int'(y) == 0);
-    row_bot_nxt   = (int'(y) == height_m1);
-    if (state == DONE) begin
-      col_left_nxt = 1'b1;
-      row_top_nxt  = 1'b1;
-      row_bot_nxt  = 1'b0;
-    end else if (state == GENERATING) begin
-      if (x == 0) begin
-        col_left_nxt = 1'b1;
-      end else if (int'(x) == int'(image_width)) begin
-        col_left_nxt = 1'b1;
-        row_top_nxt  = 1'b0;
-        row_bot_nxt  = (int'(y) == height_m2);
-      end else begin
-        col_right_nxt = (int'(x) == width_m1);
+    // columns: centre 0, or x in the middle of a row
+    col_lo = '0;
+    col_hi = w_sat;
+    if (x_mid) begin
+      col_lo = DW'(CENTER);
+      col_hi = DW'(CENTER);
+      for (int i = CENTER - 1; i >= 0; i--) begin
+        if (x == i) col_lo = DW'(i);
+        if (x == w_edge[i]) col_hi = DW'(i);
       end
+    end
+    // rows: centre y, y + 1 at the end of a row, or 0 after DONE
+    row_lo = DW'(CENTER);
+    row_hi = DW'(CENTER);
+    if (state == DONE) begin
+      row_lo = '0;
+      row_hi = h_sat;
+    end else if (next_row) begin
+      for (int i = CENTER - 1; i >= 0; i--) begin
+        if (y == i - 1) row_lo = DW'(i);
+        if (y == h_edge[i] - 1) row_hi = DW'(i);
+      end
+      if (y + 1 > h_edge[0]) row_hi = '0;   // past the last row: DONE follows
     end else begin
-      col_left_nxt  = (int'(x) <= 1);
-      col_right_nxt = (int'(x) == int'(image_width));
+      for (int i = CENTER - 1; i >= 0; i--) begin
+        if (y == i) row_lo = DW'(i);
+        if (y == h_edge[i]) row_hi = DW'(i);
+      end
     end
   end
 
-  // raw index of a tap: k==1 is the center; an edge tap mirrors to the opposite neighbour
-  function automatic int tap_src(int k, logic edge_lo, logic edge_hi, logic one);
-    if (one || k == 1) return 1;
-    else if (k == 0) return edge_lo ? 2 : 0;
-    else return edge_hi ? 0 : 2;
+  // raw index (0..KERNEL_SIZE-1) of tap k along one axis: offset k-CENTER is
+  // reflected about whichever edge it crosses. Two passes cover offsets of up
+  // to 2 on a 2-pixel image; a 1-pixel image uses the centre for every tap.
+  // Only ever called with constants, so it folds into a small table.
+  function automatic int tap_src(int k, int lo, int hi);
+    int d;
+    d = k - CENTER;
+    if (lo == 0 && hi == 0) return CENTER;
+    for (int pass = 0; pass < 2; pass++) begin
+      if (d < -lo) d = -2 * lo - d;
+      if (d > hi) d = 2 * hi - d;
+    end
+    return d + CENTER;
   endfunction
 
-  // tap index into raw_window for each window position, registered one cycle ahead
-  logic [$clog2(ARR_LEN):0] win_idx_nxt[ARR_LEN];
-  logic [$clog2(ARR_LEN):0] win_idx_q  [ARR_LEN];
+  // Raw sources each tap can ever read: bit k*KERNEL_SIZE+s is set when tap k
+  // can read source s. The window mux only wires those.
+  function automatic logic [KERNEL_SIZE*KERNEL_SIZE-1:0] reach_all();
+    reach_all = '0;
+    for (int k = 0; k < KERNEL_SIZE; k++)
+    for (int l = 0; l <= CENTER; l++)
+    for (int h = 0; h <= CENTER; h++) reach_all[k*KERNEL_SIZE+tap_src(k, l, h)] = 1'b1;
+  endfunction
+  localparam logic [KERNEL_SIZE*KERNEL_SIZE-1:0] REACH = reach_all();
 
-  always_comb begin
-    for (int r = 0; r < KERNEL_SIZE; r++) begin
-      for (int c = 0; c < KERNEL_SIZE; c++) begin
-        win_idx_nxt[r*KERNEL_SIZE+c] = ($clog2(ARR_LEN) + 1)
-            '(tap_src(r, row_top_nxt, row_bot_nxt, one_row) * KERNEL_SIZE +
-              tap_src(c, col_left_nxt, col_right_nxt, one_col));
+  localparam int SW = $clog2(KERNEL_SIZE);
+  function automatic logic [SW-1:0] tap_lookup(int k, logic [DW-1:0] lo, logic [DW-1:0] hi);
+    tap_lookup = '0;
+    for (int l = 0; l <= CENTER; l++)
+    for (int h = 0; h <= CENTER; h++)
+    if (lo == DW'(l) && hi == DW'(h)) tap_lookup = SW'(tap_src(k, l, h));
+  endfunction
+
+  // per-axis source of each window row and column, registered one cycle ahead
+  logic [SW-1:0] row_src_q[KERNEL_SIZE];
+  logic [SW-1:0] col_src_q[KERNEL_SIZE];
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      row_src_q <= '{default: '0};
+      col_src_q <= '{default: '0};
+    end else if (!(state == GENERATING && stall)) begin
+      for (int k = 0; k < KERNEL_SIZE; k++) begin
+        row_src_q[k] <= tap_lookup(k, row_lo, row_hi);
+        col_src_q[k] <= tap_lookup(k, col_lo, col_hi);
       end
     end
   end
 
-  always_ff @(posedge clk) begin
-    if (!rst_n) win_idx_q <= '{default: '0};
-    else if (!(state == GENERATING && stall)) win_idx_q <= win_idx_nxt;
-  end
-
-  // generate the real window from the registered tap indices (101 mirroring)
+  // generate the real window (101 mirroring): pick the column, then the row,
+  // each from only the sources that position can reach
+  logic [DATA_WIDTH-1:0] col_pick[KERNEL_SIZE][KERNEL_SIZE];   // [raw row][window column]
   always_comb begin
-    for (int k = 0; k < ARR_LEN; k++) window[k] = raw_window[win_idx_q[k]];
+    for (int r = 0; r < KERNEL_SIZE; r++)
+    for (int c = 0; c < KERNEL_SIZE; c++) begin
+      col_pick[r][c] = '0;
+      for (int s = 0; s < KERNEL_SIZE; s++)
+      if (REACH[c*KERNEL_SIZE+s] && col_src_q[c] == SW'(s)) col_pick[r][c] = raw_window[r*KERNEL_SIZE+s];
+    end
+    for (int r = 0; r < KERNEL_SIZE; r++)
+    for (int c = 0; c < KERNEL_SIZE; c++) begin
+      window[r*KERNEL_SIZE+c] = '0;
+      for (int s = 0; s < KERNEL_SIZE; s++)
+      if (REACH[r*KERNEL_SIZE+s] && row_src_q[r] == SW'(s)) window[r*KERNEL_SIZE+c] = col_pick[s][c];
+    end
   end
 
   // shift the raw window over by one and shift in the next column of the data

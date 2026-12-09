@@ -44,6 +44,8 @@
  *    0x16 FRAME_READ      4 args (pixel index 24-bit LE, count 1..63)
  *                         reply: DATA frame of 3*count bytes, or [16][status]
  *    0x17 SET_KERNEL      11 args (9 signed 3x3 coefficients, 2-byte scale)
+ *                         or 27 args (25 signed 5x5 coefficients, 2-byte scale);
+ *                         5x5 replies ST_BAD_ARG on a 3x3-only HIP build
  *                                                    reply [17][status]
  *    0x18 SET_PIPELINE    1 arg  (pipeline byte)     reply [18][status]
  *                         bit0 pre grey, bit1 pre threshold, bits3:2 spatial
@@ -197,7 +199,8 @@
 #define PIXEL_BYTES             3u
 #define DATA_MAX_PIXELS         85u    /* 255 bytes, fits MAX_PAYLOAD */
 #define READ_MAX_PIXELS         63u    /* 189-byte reply */
-#define KERNEL_COEFFS           9u
+#define KERNEL_COEFFS_3X3       9u
+#define KERNEL_COEFFS_5X5       25u
 
 /* Pipeline byte uses the HIP OPS layout (see MBWB_HIP.h). */
 #define PIPE_VALID_BITS         (MBWB_HIP_OPS_PRE_GREY | MBWB_HIP_OPS_PRE_THRESH | \
@@ -317,7 +320,8 @@ void hip_apply_current_settings(void);
 int  hip_store_pixels(uint32_t pixel_index, const uint8_t *rgb, uint16_t npix);
 int  hip_read_pixels(uint32_t pixel_index, uint8_t *rgb, uint16_t npix);
 int  hip_run_frame(void);
-int  hip_set_kernel(const uint8_t *coeffs, int16_t scale);
+int  hip_set_kernel(const uint8_t *coeffs, uint32_t size, int16_t scale);
+uint32_t hip_kernel_size_max(void);
 
 #if HIP_DMA_ENABLE
 int  hip_dma_init(void);

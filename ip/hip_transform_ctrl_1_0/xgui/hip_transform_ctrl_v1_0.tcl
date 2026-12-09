@@ -38,6 +38,12 @@ proc update_PARAM_VALUE.KERNEL_SIZE { PARAM_VALUE.KERNEL_SIZE } {
 
 proc validate_PARAM_VALUE.KERNEL_SIZE { PARAM_VALUE.KERNEL_SIZE } {
 	# Procedure called to validate KERNEL_SIZE
+	# The slave stores 25 coefficients, so 3x3 and 5x5 are the only sizes
+	set v [get_property value ${PARAM_VALUE.KERNEL_SIZE}]
+	if {$v != 3 && $v != 5} {
+		set_property errmsg "KERNEL_SIZE must be 3 or 5" ${PARAM_VALUE.KERNEL_SIZE}
+		return false
+	}
 	return true
 }
 

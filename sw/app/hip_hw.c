@@ -220,21 +220,33 @@ int hip_run_frame(void)
 #endif
 
 #if HIP_PRESENT
-/* Load a 3x3 kernel and its scaling factor. Caller must hold xHwMutex. */
-int hip_set_kernel(const uint8_t *coeffs, int16_t scale)
+/* Largest kernel the HIP build convolves (3 or 5). Caller must hold xHwMutex. */
+uint32_t hip_kernel_size_max(void)
 {
-    if (MBWB_HIP_SetKernelSize(3u) != MBWB_HIP_OK) {
+    return MBWB_HIP_GetKernelSizeMax();
+}
+
+/* Load a size x size kernel and its scaling factor. Caller must hold xHwMutex. */
+int hip_set_kernel(const uint8_t *coeffs, uint32_t size, int16_t scale)
+{
+    if (MBWB_HIP_SetKernelSize(size) != MBWB_HIP_OK) {
         return XST_FAILURE;
     }
     if (MBWB_HIP_SetKernelScale(scale) != MBWB_HIP_OK) {
         return XST_FAILURE;
     }
-    return (MBWB_HIP_LoadKernel((const s8 *)coeffs, KERNEL_COEFFS) == MBWB_HIP_OK) ? XST_SUCCESS : XST_FAILURE;
+    return (MBWB_HIP_LoadKernel((const s8 *)coeffs, size * size) == MBWB_HIP_OK) ? XST_SUCCESS : XST_FAILURE;
 }
 #else
-int hip_set_kernel(const uint8_t *coeffs, int16_t scale)
+uint32_t hip_kernel_size_max(void)
+{
+    return 5u;   /* no hardware: accept either size, hip_set_kernel reports the failure */
+}
+
+int hip_set_kernel(const uint8_t *coeffs, uint32_t size, int16_t scale)
 {
     (void)coeffs;
+    (void)size;
     (void)scale;
     return XST_FAILURE;
 }
