@@ -177,7 +177,7 @@ def command(ser, name, payload, timeout=TIMEOUT):
         raise HipError(f"{name}: status 0x{status:02X} ({STATUS_NAMES.get(status, 'error')})")
 
 
-def pipeline_requests(ser, wire_frames):
+def pipeline_requests(ser, wire_frames, on_reply=None):
     """Send frames with at most WINDOW unanswered; return one reply (or None) per frame, in order."""
     replies = []
     sent = 0
@@ -185,7 +185,10 @@ def pipeline_requests(ser, wire_frames):
         while sent < len(wire_frames) and sent - len(replies) < WINDOW:
             ser.write(wire_frames[sent])
             sent += 1
-        replies.append(read_frame(ser))
+        reply = read_frame(ser)
+        if on_reply is not None:
+            on_reply(len(replies), reply)
+        replies.append(reply)
     return replies
 
 
@@ -210,19 +213,23 @@ def configure(ser, w, h, cfg):
     command(ser, "frame begin", [0x14])
 
 
-def upload(ser, raw):
+def upload(ser, raw, progress=None):
     """Send packed RGB bytes as pipelined DATA frames; every frame must be acked OK."""
     step = 3 * DATA_MAX_PIXELS
     frames = [build_frame(DATA, raw[s:s + step]) for s in range(0, len(raw), step)]
     ser.reset_input_buffer()
-    replies = pipeline_requests(ser, frames)
-    bad = [i for i, r in enumerate(replies) if r != DATA_ACK]
-    if bad:
-        raise HipError(f"upload: {len(bad)} of {len(frames)} DATA frames not acked, "
-                       f"first is frame {bad[0]}: got {replies[bad[0]]}")
+    total = len(raw) // 3
+
+    def on_reply(i, reply):
+        if reply != DATA_ACK:
+            raise HipError(f"upload: frame {i} not acked: got {reply}")
+        if progress is not None:
+            progress("send", min((i + 1) * DATA_MAX_PIXELS, total), total)
+
+    pipeline_requests(ser, frames, on_reply)
 
 
-def download(ser, total):
+def download(ser, total, progress=None):
     """Read total processed pixels back with pipelined FRAME_READ; return packed RGB bytes."""
     frames, counts = [], []
     for start in range(0, total, READ_MAX_PIXELS):
@@ -231,29 +238,54 @@ def download(ser, total):
                                         (start >> 16) & 0xFF, count]))
         counts.append(count)
     ser.reset_input_buffer()
-    replies = pipeline_requests(ser, frames)
     out = bytearray()
-    for i, (reply, count) in enumerate(zip(replies, counts)):
+
+    def on_reply(i, reply):
+        count = counts[i]
         if reply is None or reply[0] != DATA or len(reply[1]) != 3 * count:
             raise HipError(f"download: bad reply at pixel {i * READ_MAX_PIXELS}: got {reply}")
-        out += reply[1]
+        out.extend(reply[1])
+        if progress is not None:
+            progress("receive", len(out) // 3, total)
+
+    pipeline_requests(ser, frames, on_reply)
     return bytes(out)
 
 
-def transform(ser, img, cfg):
+def transform(ser, img, cfg, progress=None):
     """Run one RGB image through the board; return (processed image, (upload, process, download) seconds)."""
     w, h = img.size
     configure(ser, w, h, cfg)
 
     t0 = time.perf_counter()
-    upload(ser, img.tobytes())
+    upload(ser, img.tobytes(), progress)
     t1 = time.perf_counter()
     command(ser, "frame process", [0x15], timeout=PROCESS_TIMEOUT)
     t2 = time.perf_counter()
-    raw = download(ser, w * h)
+    raw = download(ser, w * h, progress)
     t3 = time.perf_counter()
 
     return Image.frombytes("RGB", (w, h), raw), (t1 - t0, t2 - t1, t3 - t2)
+
+
+def periodic_progress(report, interval=1.0):
+    """Limit progress messages while always reporting phase completion."""
+    last = {}
+
+    def update(phase, completed, total):
+        now = time.monotonic()
+        if phase not in last or now - last[phase] >= interval or completed == total:
+            report(phase, completed, total)
+            last[phase] = now
+
+    return update
+
+
+def cli_progress(phase, completed, total):
+    label = "Sending" if phase == "send" else "Receiving"
+    filled = completed * 20 // total
+    print(f"{label}: [{'#' * filled}{'-' * (20 - filled)}] "
+          f"{100 * completed / total:.1f}% ({completed}/{total} pixels)", flush=True)
 
 
 # --- command line ----------------------------------------------------------
@@ -369,7 +401,7 @@ def main(argv=None):
         with serial.Serial(args["--port"], BAUD, timeout=0.2) as ser:
             time.sleep(0.5)
             command(ser, "ping", [0x01])
-            result, times = transform(ser, img, cfg)
+            result, times = transform(ser, img, cfg, periodic_progress(cli_progress))
     except serial.SerialException as e:
         sys.exit(f"serial port: {e}")
     except HipError as e:
