@@ -115,7 +115,7 @@ typedef struct {
     u8                 rgb[3];       /* R, G, B weights */
     MBWB_HIP_Point_t   pre_point;    /* before the spatial stage */
     MBWB_HIP_Spatial_t spatial;
-    MBWB_HIP_Point_t   post_point;   /* after the spatial stage; NONE with convolution */
+    MBWB_HIP_Point_t   post_point;   /* after the spatial stage */
 } MBWB_HIP_Settings_t;
 
 /* -------------------------------------------------------------------------- */

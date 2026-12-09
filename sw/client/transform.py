@@ -18,6 +18,7 @@ Options:
   --pre-grey           Add pre-greyscaling.
   --post-grey          Add post-greyscaling.
   --scale=<N>          Convolution KERNEL_SCALE, a signed 16-bit value.
+  --weights=<W>        Greyscale weights, a preset or R,G,B. [default: bt601]
 
 <kernel> is either a preset name or nine integers from -128 to 127 in
 row-major order, separated by commas, for example 0,-1,0,-1,4,-1,0,-1,0.
@@ -35,6 +36,17 @@ The scale applies only to convolve and is sent to the board as is. A
 value s >= 0 divides the result by s + 1, rounded down to a power of 2.
 It defaults to the preset's scale, or 0 for a kernel given as numbers.
 Negative results clamp to 0, so the edge kernels show edges on one side.
+
+Greyscale computes (R*wr + G*wg + B*wb) / 256 and clamps it to 255, so
+weights that add up to 256 keep the brightness. --weights takes three
+integers from 0 to 255 separated by commas, for example 85,86,85, or one
+of these presets:
+  bt601     77 150  29   (ITU-R BT.601, the board's default)
+  bt709     54 183  19   (ITU-R BT.709, HDTV)
+  average   85  86  85   (equal parts)
+  red      255   0   0   (red channel only)
+  green      0 255   0   (green channel only)
+  blue       0   0 255   (blue channel only)
 
 The output defaults to <image name>_out.png next to the input image.
 """
@@ -75,9 +87,19 @@ KERNEL_PRESETS = {
     "emboss":    ((-2, -1, 0, -1, 1, 1, 0, 1, 2), 0),
 }
 
+# name: (R, G, B) greyscale weights; keep in step with the table in the docstring.
+GREY_WEIGHT_PRESETS = {
+    "bt601":   (77, 150, 29),
+    "bt709":   (54, 183, 19),
+    "average": (85, 86, 85),
+    "red":     (255, 0, 0),
+    "green":   (0, 255, 0),
+    "blue":    (0, 0, 255),
+}
+
 # Defaults match the firmware boot settings.
 DEFAULT_CFG = {
-    "rgb": (77, 150, 29),
+    "rgb": GREY_WEIGHT_PRESETS["bt601"],
     "threshold": 128,
     "pre_grey": False,
     "pre_thresh": False,
@@ -264,6 +286,24 @@ def parse_kernel(text):
     return kernel, 0
 
 
+def parse_weights(text):
+    """Return (R, G, B) greyscale weights for a preset name or three integers."""
+    preset = GREY_WEIGHT_PRESETS.get(text.lower())
+    if preset:
+        return preset
+    parts = text.replace(",", " ").split()
+    try:
+        weights = tuple(int(p, 0) for p in parts)
+    except ValueError:
+        sys.exit(f"--weights must be a preset ({', '.join(GREY_WEIGHT_PRESETS)}) "
+                 f"or R,G,B, got {text!r}")
+    if len(weights) != 3:
+        sys.exit(f"--weights must have three values, got {len(weights)}")
+    if not all(0 <= w <= 255 for w in weights):
+        sys.exit("--weights values must be 0..255")
+    return weights
+
+
 def parse_scale(text):
     try:
         scale = int(text, 0)
@@ -276,7 +316,8 @@ def parse_scale(text):
 
 def build_cfg(args):
     """Turn the docopt arguments into a pipeline configuration."""
-    cfg = dict(DEFAULT_CFG, pre_grey=args["--pre-grey"], post_grey=args["--post-grey"])
+    cfg = dict(DEFAULT_CFG, pre_grey=args["--pre-grey"], post_grey=args["--post-grey"],
+               rgb=parse_weights(args["--weights"]))
 
     if args["sobel"]:
         cfg["spatial"] = 1
@@ -300,10 +341,6 @@ def build_cfg(args):
         cfg["threshold"] = parse_byte(post, "--post-thresh")
     if pre is not None and post is not None and parse_byte(pre, "--pre-thresh") != cfg["threshold"]:
         sys.exit("--pre-thresh and --post-thresh share one threshold register; use the same value")
-
-    # The hardware forces the post stage off with convolution.
-    if cfg["spatial"] == 2 and (cfg["post_grey"] or cfg["post_thresh"]):
-        sys.exit("--post-grey and --post-thresh are not available with convolve")
     return cfg
 
 

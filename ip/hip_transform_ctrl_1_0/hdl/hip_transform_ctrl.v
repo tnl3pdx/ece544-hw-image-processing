@@ -332,8 +332,8 @@ module hip_transform_ctrl #
     assign scaling_factor  = kernel_scale;    // ours: full 16-bit signed KSCALE, passed straight through
     assign en_sobel        = (spatial == 2'd1);                        // ours: sobel select
     assign en_conv         = (spatial == 2'd2);                        // ours: convolution select, excludes sobel
-    assign en_gs_post      = pipe_custom & pipe_ops[4];                // ours: custom only; ignored with convolution
-    assign en_thrs_post    = pipe_custom & pipe_ops[5];                // ours: custom only; ignored with convolution
+    assign en_gs_post      = pipe_custom & pipe_ops[4];                // ours: custom only
+    assign en_thrs_post    = pipe_custom & pipe_ops[5];                // ours: custom only
     assign kernel_taps     = kernel_flat[ARR_LEN*COLOR_BITS-1:0];      // ours: core uses taps 0..8 (row-major 3x3)
     // ---------------- end HIP glue ----------------
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """transform_gui.py: GUI front end for transform.py
 
-Pick an input image, tick any pre-stage operations, then press a transform
-button. The image is sent to the FPGA, processed, read back and shown
+Pick an input image, tick any point operations to run before or after the
+transform, then press a transform button. The image is sent to the FPGA, processed, read back and shown
 next to the input. The Theme button switches between the looks in
 themes.py; the choice is remembered between runs.
 
-Needs Tkinter, Pillow and pyserial. Run it from the sw folder so it can
+Needs Tkinter, Pillow and pyserial. Run it from the sw/client folder so it can
 import transform.py and themes.py:
     python transform_gui.py
 """
@@ -28,6 +28,8 @@ import transform as hip
 DEFAULT_PORT = "/dev/ttyUSB1"
 PLACEHOLDER = (640, 480)        # box shape before an image is loaded
 SETTINGS_FILE = Path.home() / ".config" / "fpga-transform-gui.json"
+WEIGHT_NAMES = {"bt601": "BT.601", "bt709": "BT.709", "average": "Average",
+                "red": "Red only", "green": "Green only", "blue": "Blue only"}
 
 
 def load_theme_name():
@@ -60,7 +62,10 @@ class TransformApp:
         self.port_var = tk.StringVar(value=DEFAULT_PORT)
         self.pre_grey = tk.BooleanVar(value=False)
         self.pre_thresh = tk.BooleanVar(value=False)
+        self.post_grey = tk.BooleanVar(value=False)
+        self.post_thresh = tk.BooleanVar(value=False)
         self.threshold_var = tk.IntVar(value=hip.DEFAULT_CFG["threshold"])
+        self.weight_vars = [tk.IntVar(value=w) for w in hip.DEFAULT_CFG["rgb"]]
         self.status_var = tk.StringVar(value="Open an image to start.")
         self.theme_var = tk.StringVar(value=load_theme_name())
 
@@ -90,6 +95,7 @@ class TransformApp:
             var.trace_remove("write", tid)
         self.ui_traces = []
         self.theme_menu.destroy()
+        self.weights_menu.destroy()
         self.canvas.destroy()
 
     def build_ui(self, first=False):
@@ -142,28 +148,53 @@ class TransformApp:
         self.save_btn = button("Save output…", self.save_output)
         self.save_btn.set_enabled(self.output_img is not None)
 
-        # Side column. The post stage and convolution are mutually exclusive in
-        # hardware, so the post operations are transforms of their own.
-        transforms = [("Passthrough", {}), ("Greyscale", {"post_grey": True}),
-                      ("Threshold", {"post_thresh": True}), ("Sobel", {"spatial": 1})]
+        # Side column: the spatial stage as buttons, and the point operations
+        # before and after it as checkboxes that apply to every button.
+        transforms = [("Passthrough", {}), ("Sobel", {"spatial": 1})]
         transforms += [(name.capitalize(), {"spatial": 2, "kernel": k, "scale": s})
                        for name, (k, s) in hip.KERNEL_PRESETS.items() if name != "identity"]
         self.side_inner = max(max(self.font.measure(t) for t, _ in transforms) + round(40 * S),
+                              max(self.font.measure(f"Weights: {n} ▾") for n in WEIGHT_NAMES.values())
+                              + round(36 * S),
                               self.heading.measure("Before the transform"), round(150 * S))
         self.side_w = self.side_inner + 2 * self.pad
 
         self.transform_title = text(anchor="nw", font=self.heading, text="Transform")
         self.buttons = [button(name, lambda n=name, o=ops: self.run(n, **o), width=self.side_inner)
                         for name, ops in transforms]
-        self.pre_title = text(anchor="nw", font=self.heading, text="Before the transform")
-        self.checks = [themes.CanvasCheck(c, theme, "Greyscale", self.pre_grey, self.font, line, self.trace),
-                       themes.CanvasCheck(c, theme, "Threshold", self.pre_thresh, self.font, line, self.trace)]
+        self.check_groups = []
+        for title, grey, thresh in [("Before the transform", self.pre_grey, self.pre_thresh),
+                                    ("After the transform", self.post_grey, self.post_thresh)]:
+            self.check_groups.append((
+                text(anchor="nw", font=self.heading, text=title),
+                [themes.CanvasCheck(c, theme, "Greyscale", grey, self.font, line, self.trace),
+                 themes.CanvasCheck(c, theme, "Threshold", thresh, self.font, line, self.trace)]))
         self.thresh_label = text(anchor="nw", text="Threshold")
         self.thresh_value = text(anchor="ne", font=self.bold, text=str(self.threshold_var.get()))
         self.trace(self.threshold_var,
                    lambda: c.itemconfigure(self.thresh_value, text=str(self.threshold_var.get())))
         self.slider = themes.CanvasSlider(c, theme, self.threshold_var, 0, 255, self.side_inner,
                                           round(20 * S), self.trace)
+
+        # Greyscale weights: a preset menu, then one slider per channel.
+        self.weights_btn = button(self.weights_label(), lambda: self.show_menu(self.weights_menu,
+                                                                               self.weights_btn),
+                                  width=self.side_inner)
+        self.weights_menu = tk.Menu(root, tearoff=0, font=self.font, **theme.menu)
+        for key, name in WEIGHT_NAMES.items():
+            weights = hip.GREY_WEIGHT_PRESETS[key]
+            self.weights_menu.add_command(label="{}   ({} {} {})".format(name, *weights),
+                                          command=lambda w=weights: self.set_weights(w))
+        self.chan_w = max(self.bold.measure(ch) for ch in "RGB")
+        slider_w = self.side_inner - self.chan_w - self.bold.measure("255") - 2 * self.gap
+        self.weight_rows = []
+        for ch, var in zip("RGB", self.weight_vars):
+            value = text(anchor="e", text=str(var.get()))
+            self.weight_rows.append((text(anchor="w", font=self.bold, text=ch),
+                                     themes.CanvasSlider(c, theme, var, 0, 255, slider_w, round(16 * S),
+                                                         self.trace),
+                                     value))
+            self.trace(var, lambda v=var, item=value: self.weight_changed(v, item))
 
         # Image boxes: the frames are baked into the background; the title,
         # hint and image are canvas items on top.
@@ -194,9 +225,24 @@ class TransformApp:
         c.bind("<Configure>", self.schedule_layout)
 
     def show_theme_menu(self):
-        b = self.theme_btn
-        self.theme_menu.tk_popup(self.canvas.winfo_rootx() + int(b.x),
-                                 self.canvas.winfo_rooty() + int(b.y + b.size[1]))
+        self.show_menu(self.theme_menu, self.theme_btn)
+
+    def show_menu(self, menu, b):
+        """Pop up menu just below button b."""
+        menu.tk_popup(self.canvas.winfo_rootx() + int(b.x), self.canvas.winfo_rooty() + int(b.y + b.size[1]))
+
+    def weights_label(self):
+        current = tuple(v.get() for v in self.weight_vars)
+        name = next((WEIGHT_NAMES[k] for k, w in hip.GREY_WEIGHT_PRESETS.items() if w == current), "Custom")
+        return f"Weights: {name} ▾"
+
+    def set_weights(self, weights):
+        for var, w in zip(self.weight_vars, weights):
+            var.set(w)
+
+    def weight_changed(self, var, value_item):
+        self.canvas.itemconfigure(value_item, text=str(var.get()))
+        self.weights_btn.set_label(self.weights_label())
 
     # --- layout --------------------------------------------------------------
 
@@ -252,18 +298,28 @@ class TransformApp:
         for b in self.buttons:
             b.place(x, y)
             y += self.btn_h + self.gap
-        y += round(10 * S)
-        c.coords(self.pre_title, x, y)
-        y += self.heading.metrics("linespace") + self.gap
-        for check in self.checks:
-            check.place(x, y)
-            y += check.box + self.gap
+        for title, checks in self.check_groups:
+            y += round(10 * S)
+            c.coords(title, x, y)
+            y += self.heading.metrics("linespace") + self.gap
+            for check in checks:
+                check.place(x, y)
+                y += check.box + self.gap
         y += round(8 * S)
         c.coords(self.thresh_label, x, y)
         c.coords(self.thresh_value, x + self.side_inner, y)
         y += self.font.metrics("linespace") + self.gap
         self.slider.place(x, y + self.slider.knob / 2)
-        return y + self.slider.knob
+        y += self.slider.knob + round(14 * S)
+        self.weights_btn.place(x, y)
+        y += self.btn_h + self.gap
+        for label, slider, value in self.weight_rows:
+            cy = y + slider.knob / 2
+            c.coords(label, x, cy)
+            slider.place(x + self.chan_w + self.gap, cy)
+            c.coords(value, x + self.side_inner, cy)
+            y += slider.knob + self.gap
+        return y - self.gap
 
     def layout_images(self):
         """Size both images to the largest that fit side by side; return their frame rectangles."""
@@ -351,9 +407,11 @@ class TransformApp:
                 self.status_var.set(f"Cannot save: {e}")
 
     def build_cfg(self, **ops):
-        """The button's own operations on top of the pre-stage checkboxes."""
+        """The button's spatial stage with the point operations from the checkboxes."""
         return dict(hip.DEFAULT_CFG, pre_grey=self.pre_grey.get(), pre_thresh=self.pre_thresh.get(),
-                    threshold=self.threshold_var.get(), **ops)
+                    post_grey=self.post_grey.get(), post_thresh=self.post_thresh.get(),
+                    threshold=self.threshold_var.get(), rgb=tuple(v.get() for v in self.weight_vars),
+                    **ops)
 
     def run(self, name, **ops):
         if self.busy:

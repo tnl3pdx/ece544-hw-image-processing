@@ -48,8 +48,8 @@
  *    0x18 SET_PIPELINE    1 arg  (pipeline byte)     reply [18][status]
  *                         bit0 pre grey, bit1 pre threshold, bits3:2 spatial
  *                         (0 none, 1 Sobel, 2 convolution), bit4 post grey,
- *                         bit5 post threshold. Bits 7:6, spatial 3, and post
- *                         stages with convolution are BAD_ARG.
+ *                         bit5 post threshold. Bits 7:6 and spatial 3 are
+ *                         BAD_ARG.
  *                         Presets: 0x00 passthrough, 0x01 greyscale,
  *                         0x03 threshold, 0x04 Sobel, 0x08 convolution.
  *

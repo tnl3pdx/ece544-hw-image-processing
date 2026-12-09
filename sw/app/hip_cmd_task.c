@@ -12,16 +12,12 @@
 /*  Settings validation and snapshot                                          */
 /* -------------------------------------------------------------------------- */
 
-/* Pipeline byte is valid if it has no reserved bits, spatial is not 3, and convolution has no post stage. */
+/* Pipeline byte is valid if it has no reserved bits and spatial is not 3. */
 static uint8_t pipeline_valid(uint8_t b)
 {
     uint8_t spatial = (uint8_t)((b & MBWB_HIP_OPS_SPATIAL_MASK) >> MBWB_HIP_OPS_SPATIAL_SHIFT);
 
     if ((b & ~PIPE_VALID_BITS) != 0u || spatial == PIPE_SPATIAL_RESERVED) {
-        return 0u;
-    }
-    if (spatial == MBWB_HIP_SPATIAL_CONVOLUTION &&
-        (b & (MBWB_HIP_OPS_POST_GREY | MBWB_HIP_OPS_POST_THRESH)) != 0u) {
         return 0u;
     }
     return 1u;

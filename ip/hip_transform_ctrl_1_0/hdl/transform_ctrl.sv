@@ -49,7 +49,7 @@ module transform_ctrl #(
     input logic en_thrs,
     input logic en_conv,
     input logic en_sobel,
-    input logic en_gs_post,  // Point stage after the spatial stage; ignored with en_conv
+    input logic en_gs_post,  // Point stage after the spatial stage (Sobel, convolution or none)
     input logic en_thrs_post,
     output logic transform_busy,
     output logic done_pulse,
@@ -372,9 +372,8 @@ module transform_ctrl #(
             thrs_setpoint_reg <= thrs_setpoint;
             en_gs_reg <= en_gs;
             en_thrs_reg <= en_thrs;
-            // Post point stage is off when convolution is selected
-            en_gs_post_reg <= en_gs_post && !en_conv;
-            en_thrs_post_reg <= en_thrs_post && !en_conv;
+            en_gs_post_reg <= en_gs_post;
+            en_thrs_post_reg <= en_thrs_post;
             image_width_reg <= image_width;
             image_height_reg <= image_height;
 

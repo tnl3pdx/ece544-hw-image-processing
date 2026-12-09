@@ -284,10 +284,7 @@ def golden_frame(pixels, w, h, cfg):
             out_planes.append([fn(_window(plane, w, h, x, y))
                                for y in range(h) for x in range(w)])
         out = list(zip(*out_planes))
-    # The post stage is forced off with convolution in hardware.
-    if cfg["spatial"] != 2:
-        out = [_point(px, cfg, cfg["post_grey"], cfg["post_thresh"]) for px in out]
-    return out
+    return [_point(px, cfg, cfg["post_grey"], cfg["post_thresh"]) for px in out]
 
 
 # Each case overrides DEFAULT_CFG fields.
@@ -306,6 +303,11 @@ GOLDEN_CASES = [
                      "kernel": (1, 0, -1, 2, 0, -2, 1, 0, -1), "shift": 2}),
     ("full chain", {"pre_grey": True, "pre_thresh": True, "spatial": 1,
                     "post_grey": True, "post_thresh": True}),
+    ("conv box + post grey", {"spatial": 2, "kernel": (1,) * 9, "shift": 3, "post_grey": True}),
+    ("conv laplacian + post threshold", {"spatial": 2, "kernel": (0, -1, 0, -1, 4, -1, 0, -1, 0),
+                                         "post_thresh": True}),
+    ("full chain conv", {"pre_grey": True, "spatial": 2, "kernel": (1, 2, 1, 2, 4, 2, 1, 2, 1),
+                         "shift": 4, "post_grey": True, "post_thresh": True}),
 ]
 
 
@@ -461,6 +463,7 @@ def main(argv=None):
             expect_response(ser, "set RGB 10,20,30",      [0x11, 0x10, 0x20, 0x30], [0x11, 0x00]),
             expect_response(ser, "set pipeline greyscale", [0x18, 0x01],           [0x18, 0x00]),
             expect_response(ser, "pipeline spatial 3 (bad)", [0x18, 0x0C],         [0x18, 0x03]),
+            expect_response(ser, "pipeline conv + post grey/threshold", [0x18, 0x38], [0x18, 0x00]),
             expect_response(ser, "ping with extra byte",  [0x01, 0x00],             [0x01, 0x01]),
             expect_response(ser, "unknown opcode 0x7F",   [0x7F],                   [0x7F, 0x02]),
             expect_response(ser, "pipeline passthrough", [0x18, 0x00],             [0x18, 0x00]),

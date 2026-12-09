@@ -19,7 +19,7 @@
 //       threshold = value > THRESHOLD ? 0xFF : 0x00 (per channel without greyscale).
 //
 // Presets (CTRL.ALGORITHM) map to pipelines; custom pipelines use the OPS register (0x34).
-// The post point stage is off when convolution is selected.
+// The post point stage works after every spatial stage, convolution included.
 
 module hip_transform_ctrl_TB;
 
@@ -453,7 +453,7 @@ module hip_transform_ctrl_TB;
   endtask
 
   // ops = 0 uses the CTRL preset (alg); otherwise ops is the OPS register value.
-  // spat: 0 none, 1 sobel, 2 convolution. The post point stage is off with convolution.
+  // spat: 0 none, 1 sobel, 2 convolution.
   task automatic run_pipe(input string name, input logic [31:0] ops, input int alg,
                           input int pre_gs, input int pre_thr, input int spat, input int post_gs,
                           input int post_thr, input int ksel, input int sf, input bit bp,
@@ -469,8 +469,8 @@ module hip_transform_ctrl_TB;
     g_pre_gs   = pre_gs;
     g_pre_thr  = pre_thr;
     g_spat     = spat;
-    g_post_gs  = (spat == 2) ? 0 : post_gs;
-    g_post_thr = (spat == 2) ? 0 : post_thr;
+    g_post_gs  = post_gs;
+    g_post_thr = post_thr;
     g_thr      = thrs;
 
     case (ksel)
@@ -677,14 +677,16 @@ module hip_transform_ctrl_TB;
     run_case("conv sharpen sf=0", 4, 2, 0, 1'b1);
     run_case("conv orientation sf=63", 4, 3, 63, 1'b0);
 
-    // custom pipelines: pre point, spatial (conv exclusive), post point
+    // custom pipelines: pre point, spatial, post point
     run_pipe("pre thr only", ops_of(0, 1, 0, 0, 0), 0, 0, 1, 0, 0, 0, 0, 0, 1'b0, 128);
     run_pipe("pre grey+thr, conv", ops_of(1, 1, 2, 0, 0), 0, 1, 1, 2, 0, 0, 1, 15, 1'b0, 128);
     run_pipe("pre grey, sobel", ops_of(1, 0, 1, 0, 0), 0, 1, 0, 1, 0, 0, 0, 3, 1'b1, 0);
     run_pipe("sobel, post thr", ops_of(0, 0, 1, 0, 1), 0, 0, 0, 1, 0, 1, 0, 0, 1'b0, 128);
     run_pipe("sobel, post grey+thr", ops_of(0, 0, 1, 1, 1), 0, 0, 0, 1, 1, 1, 0, 0, 1'b1, 128);
-    run_pipe("conv, post requested (ignored)", ops_of(0, 0, 2, 1, 1), 0, 0, 0, 2, 1, 1, 2, 0, 1'b0,
+    run_pipe("conv sharpen, post grey+thr", ops_of(0, 0, 2, 1, 1), 0, 0, 0, 2, 1, 1, 2, 0, 1'b0,
              128);
+    run_pipe("conv gauss, post thr", ops_of(0, 0, 2, 0, 1), 0, 0, 0, 2, 0, 1, 1, 15, 1'b1, 100);
+    run_pipe("conv gauss, post grey", ops_of(0, 0, 2, 1, 0), 0, 0, 0, 2, 1, 0, 1, 15, 1'b0, 0);
     run_pipe("pre grey, sobel, post thr", ops_of(1, 0, 1, 0, 1), 0, 1, 0, 1, 0, 1, 0, 0, 1'b0, 128);
     run_pipe("pre grey+thr, sobel, post grey", ops_of(1, 1, 1, 1, 0), 0, 1, 1, 1, 1, 0, 0, 0, 1'b0,
              100);
@@ -696,6 +698,8 @@ module hip_transform_ctrl_TB;
     run_case("conv gauss 64x48", 4, 1, 15, 1'b1);
     run_pipe("64x48 pre thr, sobel, post grey", ops_of(0, 1, 1, 1, 0), 0, 0, 1, 1, 1, 0, 0, 0, 1'b1,
              90);
+    run_pipe("64x48 conv sharpen, post thr", ops_of(0, 0, 2, 0, 1), 0, 0, 0, 2, 0, 1, 2, 0, 1'b1,
+             128);
 
     soft_reset_case("soft reset sobel 64x48", 3);
     run_case("after soft reset sobel", 3, 0, 0, 1'b1);
