@@ -72,10 +72,6 @@ static int settings_to_ops(const MBWB_HIP_Settings_t *s, u32 *ops)
         (u32)s->spatial > (u32)MBWB_HIP_SPATIAL_CONVOLUTION) {
         return MBWB_HIP_ERR_ARG;
     }
-    /* Convolution excludes the post point stage (the hardware gates it off). */
-    if (s->spatial == MBWB_HIP_SPATIAL_CONVOLUTION && s->post_point != MBWB_HIP_POINT_NONE) {
-        return MBWB_HIP_ERR_ARG;
-    }
     *ops = MBWB_HIP_OPS_CUSTOM
          | (u32)s->pre_point
          | (((u32)s->spatial << MBWB_HIP_OPS_SPATIAL_SHIFT) & MBWB_HIP_OPS_SPATIAL_MASK)

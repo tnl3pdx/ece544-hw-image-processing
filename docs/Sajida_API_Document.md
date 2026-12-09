@@ -115,7 +115,7 @@ START and SOFT_RESET read back as 0. Writes to START, SOFT_RESET, and KERNEL_DAT
 | `MBWB_HIP_IsIrqPending()` | Read IRQ bit 0 | 1 or 0 |
 | `MBWB_HIP_ClearIrq()` | Write 1 to IRQ bit 0 to clear it | none |
 | `MBWB_HIP_SetAlgorithm(algo)` | Set ALGORITHM, 0 to 4, and clear OPS (CUSTOM = 0) so the preset is used. | OK, ERR_ARG, ERR_BUSY |
-| `MBWB_HIP_SetPipeline(&p)` | Set OPS from `MBWB_HIP_Pipeline_t`: pre greyscale and threshold, one spatial stage (none, Sobel, convolution), post greyscale and threshold. | OK, ERR_ARG (NULL, spatial 3, or convolution with a post stage), ERR_BUSY |
+| `MBWB_HIP_SetPipeline(&p)` | Set OPS from `MBWB_HIP_Pipeline_t`: pre greyscale and threshold, one spatial stage (none, Sobel, convolution), post greyscale and threshold. | OK, ERR_ARG (NULL or spatial 3), ERR_BUSY |
 | `MBWB_HIP_Start()` | Set START, keep algorithm | OK or ERR_BUSY |
 | `MBWB_HIP_SoftReset()` | Set SOFT_RESET, keep algorithm | OK or ERR_BUSY |
 | `MBWB_HIP_SetThreshold(t)` | Set THRESHOLD | OK or ERR_BUSY |
@@ -160,7 +160,7 @@ The transform controller's DDR transfers (AXI4 master, bursts) are not part of t
 ### 3.5 Limits and notes
 
 - `MBWB_HIP_LoadKernel` depends on KERNEL_ACK, which is a placeholder in the current slave logic. Its behaviour may change.
-- With CUSTOM set, the pipeline runs pre point stage, then spatial stage, then post point stage. Convolution excludes the spatial Sobel stage and disables the post stage.
+- With CUSTOM set, the pipeline runs pre point stage, then spatial stage, then post point stage. Convolution excludes the spatial Sobel stage. The post stage works after any spatial stage, convolution included.
 - Threshold without greyscale compares each R, G, B channel separately.
 - SPATIAL value 3 is reserved. The hardware treats it as none, and the driver rejects it.
 - `MBWB_HIP_ReadSettings` reports the last CTRL.ALGORITHM preset. While CUSTOM is set, that value does not describe the pipeline.
