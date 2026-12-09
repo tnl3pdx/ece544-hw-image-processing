@@ -8,3 +8,4 @@ xvlog.pb
 xsim.dir/
 .vscode/*
 xsim.dir/*
+__pycache__/
