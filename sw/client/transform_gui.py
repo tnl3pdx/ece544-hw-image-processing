@@ -58,6 +58,7 @@ class TransformApp:
         self.output_img = None      # last PIL image read back
         self.results = queue.Queue()
         self.busy = False
+        self.progress = {"send": (0, 1), "receive": (0, 1)}
         self.path_full = "No image selected"
         self.port_var = tk.StringVar(value=DEFAULT_PORT)
         self.pre_grey = tk.BooleanVar(value=False)
@@ -196,6 +197,20 @@ class TransformApp:
                                      value))
             self.trace(var, lambda v=var, item=value: self.weight_changed(v, item))
 
+        def color(rgb):
+            return "#{:02x}{:02x}{:02x}".format(*rgb[:3])
+
+        self.progress_rows = {}
+        for phase, label in (("send", "Sending"), ("receive", "Receiving")):
+            self.progress_rows[phase] = {
+                "label": text(anchor="nw", text=label),
+                "value": text(anchor="ne", font=self.bold),
+                "track": c.create_rectangle(0, 0, 0, 0, fill=color(theme.slider["groove"][0]),
+                                            outline=color(theme.slider["groove"][2])),
+                "fill": c.create_rectangle(0, 0, 0, 0, fill=color(theme.slider["fill"][1]),
+                                           outline=""),
+            }
+
         # Image boxes: the frames are baked into the background; the title,
         # hint and image are canvas items on top.
         self.boxes = {}
@@ -319,7 +334,31 @@ class TransformApp:
             slider.place(x + self.chan_w + self.gap, cy)
             c.coords(value, x + self.side_inner, cy)
             y += slider.knob + self.gap
+        self.progress_geometry = {}
+        for phase, label in (("send", "Sending"), ("receive", "Receiving")):
+            y += self.gap
+            row = self.progress_rows[phase]
+            c.coords(row["label"], x, y)
+            c.coords(row["value"], x + self.side_inner, y)
+            y += self.font.metrics("linespace") + self.gap
+            bar_h = max(6, round(10 * S))
+            self.progress_geometry[phase] = (x, y, self.side_inner, bar_h)
+            c.coords(row["track"], x, y, x + self.side_inner, y + bar_h)
+            self.draw_progress(phase)
+            y += bar_h + self.gap
         return y - self.gap
+
+    def draw_progress(self, phase):
+        completed, total = self.progress[phase]
+        x, y, width, height = self.progress_geometry[phase]
+        row = self.progress_rows[phase]
+        fraction = completed / total
+        self.canvas.coords(row["fill"], x, y, x + width * fraction, y + height)
+        self.canvas.itemconfigure(row["value"], text=f"{fraction * 100:.1f}%")
+
+    def update_progress(self, phase, completed, total):
+        self.progress[phase] = (completed, total)
+        self.draw_progress(phase)
 
     def layout_images(self):
         """Size both images to the largest that fit side by side; return their frame rectangles."""
@@ -420,6 +459,8 @@ class TransformApp:
             self.status_var.set("Open an image first.")
             return
         cfg = self.build_cfg(**ops)
+        for phase in ("send", "receive"):
+            self.update_progress(phase, 0, 1)
         self.set_busy(True)
         self.status_var.set(f"{name}: sending to the board…")
         args = (name, cfg, self.input_img, self.port_var.get().strip())
@@ -431,7 +472,10 @@ class TransformApp:
             with serial.Serial(port, hip.BAUD, timeout=0.2) as ser:
                 time.sleep(0.5)
                 hip.command(ser, "ping", [0x01])
-                result, times = hip.transform(ser, img, cfg)
+                progress = hip.periodic_progress(
+                    lambda phase, completed, total: self.results.put(
+                        ("progress", phase, completed, total)))
+                result, times = hip.transform(ser, img, cfg, progress)
             self.results.put(("ok", name, (img, result), times))
         except serial.SerialException as e:
             self.results.put(("error", name, f"serial port: {e}", None))
@@ -444,6 +488,9 @@ class TransformApp:
         try:
             while True:
                 kind, name, payload, times = self.results.get_nowait()
+                if kind == "progress":
+                    self.update_progress(name, payload, times)
+                    continue
                 if kind == "ok":
                     source, result = payload
                     if source is self.input_img:    # ignore a result for an image since replaced
