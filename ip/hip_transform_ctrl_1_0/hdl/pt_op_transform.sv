@@ -1,16 +1,16 @@
 /**
-  * @file pt_op_transform.sv
-  * @brief Point Operation Transform Module
-  *
-  * @author Truong Le (tnl3@pdx.edu)
-  *
-  * @details
-  * This module instantiates point operation transform module that applies 2 algorithms:
-  * Greyscale and Thresholding. The input data takes the form of RGB values that then
-  * get pipelined through this transform.
-  *
-  * Note: with greyscale off, threshold compares each channel to the setpoint
-*/
+ * @file pt_op_transform.sv
+ * @brief Point Operation Transform Module
+ * @author Truong Le
+ *
+ * @details
+ * This module instantiates point operation transform module that applies 2 algorithms:
+ * Greyscale and Thresholding. The input data takes the form of RGB values that then
+ * get pipelined through this transform.
+ *
+ *
+ * @note Assistance of AI tools from Anthropic Claude and OpenAI ChatGPT has been used in the development of this module.
+ */
 
 module pt_op_transform #(
     parameter int COLORS = 3,

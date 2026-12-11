@@ -1,12 +1,14 @@
 /**
-  * @file fifo_param.sv
-  * @brief Synchronous Parameterized FIFO
-  *
-  * @author chipverify.com
-  *
-  * @details
-  * This module instantiates a synchronous FIFO. Original design sourced from chipverify.com/verilog/synchronous-fifo.
-*/
+ * @file fifo_param.sv
+ * @brief Synchronous First-Word-Fall-Through (FWFT) Parameterized FIFO
+ *
+ * @author Original: chipverify.com Modified by: Truong Le
+ *
+ * @details
+ * This module instantiates a synchronous FIFO adapted to be a First-Word-Fall-Through (FWFT) FIFO.
+ * Original design sourced from chipverify.com/verilog/synchronous-fifo.
+ *
+ */
 
 module fifo_param #(
     parameter int DATA_WIDTH = 24,

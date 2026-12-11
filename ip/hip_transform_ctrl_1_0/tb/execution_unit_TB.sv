@@ -2,6 +2,7 @@
 
 // Pipeline bench for execution_unit: sliding window, convolution or Sobel, and passthrough.
 // Golden model matches hip_transform_ctrl_TB.sv (mirror-101 borders, row-major kernel, RTL scaling).
+// Created using AI tools from Anthropic Claude and OpenAI ChatGPT
 
 `ifndef TB_NUM_LANES
 `define TB_NUM_LANES 5

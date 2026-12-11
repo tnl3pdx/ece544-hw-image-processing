@@ -1,6 +1,9 @@
 `timescale 1ns / 1ps
 
 // Golden-model testbench for convolution_unit. Both ABS_OUTPUT modes run in parallel on the same stimulus.
+// This testbench verifies the convolution_unit against a golden model.
+// Created using AI tools from Anthropic Claude and OpenAI ChatGPT
+
 module convolution_unit_golden_tb;
 
   localparam int COLOR_BITS = 8;

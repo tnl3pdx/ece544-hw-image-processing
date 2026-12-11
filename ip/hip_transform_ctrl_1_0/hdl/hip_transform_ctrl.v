@@ -1,15 +1,29 @@
+/**
+ * @file hip_transform_ctrl.v
+ * @brief AXI-based control module for HIP transform.
+ * @author Original: Xilinx Inc. Modified by: Truong Le and Sajida Sayyad
+ *
+ * @details
+ * This module provides an AXI-based interface for controlling the HIP transform.
+ * It supports configuration through an AXI slave interface and data transfer
+ * through an AXI master interface.
+ *
+ * @note Assistance of AI tools from Anthropic Claude and OpenAI ChatGPT has been used in the development of this module.
+ *
+ */
+
 `timescale 1 ns / 1 ps
 
 module hip_transform_ctrl #
     (
-        // Users to add parameters here
+    // Users to add parameters here
 
-        parameter integer MAX_IMAGE_WIDTH = 1920,
-        parameter integer MAX_IMAGE_HEIGHT = 1080,
-        parameter integer COLOR_BITS = 8,
-        parameter integer COLORS = 3,
-        parameter integer SCALING_BITS = 16,
-        parameter integer KERNEL_SIZE = 3,
+    parameter integer MAX_IMAGE_WIDTH = 1920,
+    parameter integer MAX_IMAGE_HEIGHT = 1080,
+    parameter integer COLOR_BITS = 8,
+    parameter integer COLORS = 3,
+    parameter integer SCALING_BITS = 16,
+    parameter integer KERNEL_SIZE = 3,
 
     // Parameters of Axi Slave Bus Interface S00_AXI
     parameter integer C_S00_AXI_DATA_WIDTH  = 32,
@@ -103,8 +117,6 @@ module hip_transform_ctrl #
     output wire  m00_axi_rready
 );
 
-    // User Signals
-
     function integer clogb2 (input integer bit_depth);
     begin
         for (clogb2 = 0; bit_depth > 0; clogb2 = clogb2 + 1)
@@ -112,12 +124,14 @@ module hip_transform_ctrl #
     end
     endfunction
 
+    // User Signals
+
     // C_TRANSACTIONS_NUM is the width of the index counter for
     // number of write or read transactions.
     localparam integer C_TRANSACTIONS_NUM = clogb2(C_M00_AXI_BURST_LEN-1);
 
-    // ours: derived constants (COLOR_BITS, COLORS, KERNEL_SIZE, SCALING_BITS are module parameters above)
-    localparam integer ARR_LEN           = KERNEL_SIZE * KERNEL_SIZE;   // ours: taps used by the core (9 for KERNEL_SIZE 3)
+    // Derived constants (COLOR_BITS, COLORS, KERNEL_SIZE, SCALING_BITS are module parameters above)
+    localparam integer ARR_LEN           = KERNEL_SIZE * KERNEL_SIZE;   // Taps used by the core (9 for KERNEL_SIZE 3)
     localparam integer PL_DATA_WIDTH     = COLOR_BITS * COLORS;
     localparam integer IMAGE_WIDTH_BITS  = $clog2(MAX_IMAGE_WIDTH + 1);
     localparam integer IMAGE_HEIGHT_BITS = $clog2(MAX_IMAGE_HEIGHT + 1);
@@ -139,47 +153,43 @@ module hip_transform_ctrl #
     wire r_data_ready;
     wire r_done;
 
-    // ours: HIP core wires, carried between the slave user logic and the glue below
+    // HIP core wires, carried between the slave user logic and the glue below
     wire        core_busy;
     wire        core_done;
     wire        core_error;
     wire        start_pulse;
     wire        soft_reset;
-    wire        axi_busy;                     // ours: master has a burst outstanding
-    wire        core_rst_n;                   // ours: reset for transform_ctrl and the master
-    reg         soft_pend;                    // ours: SOFT_RESET latched until the AXI master is idle
+    wire        axi_busy;
+    wire        core_rst_n;
+    reg         soft_pend;
     wire [2:0]  algorithm;
     wire [7:0]  threshold;
     wire [23:0] rgb;
     wire [31:0] img_width;
     wire [31:0] img_height;
     wire [3:0]  kernel_size;
-    wire [15:0] kernel_scale;                 // ours: KSCALE, 16 bits signed
+    wire [15:0] kernel_scale;
     wire [8*25-1:0] kernel_flat;
     wire        irq;
-    wire [31:0] pipe_ops;                     // ours: OPS register (0x34)
+    wire [31:0] pipe_ops;
 
-    // ours: transform_ctrl wires driven by the glue
+    // transform_ctrl wires driven by the glue logic
     wire start_transform;
-    wire en_gs;
-    wire en_thrs;
     wire transform_busy;
     wire [IMAGE_WIDTH_BITS-1:0]  image_width;
     wire [IMAGE_HEIGHT_BITS-1:0] image_height;
     wire [PL_DATA_WIDTH-1:0]     gs_scaling;
     wire [COLOR_BITS-1:0]        thrs_setpoint;
     wire [SCALING_BITS-1:0]      scaling_factor;
-    wire        en_conv;                                 // ours: convolution select (algorithm 4)
-    wire        en_sobel;                                // ours: sobel select (algorithm 3)
-    wire        en_gs_post;                              // ours: greyscale after the spatial stage
-    wire        en_thrs_post;                            // ours: threshold after the spatial stage
-    wire signed [ARR_LEN*COLOR_BITS-1:0] kernel_taps;   // ours: first ARR_LEN coefficients of kernel_flat
+    wire        en_gs;
+    wire        en_thrs;
+    wire        en_conv;
+    wire        en_sobel;
+    wire        en_gs_post;
+    wire        en_thrs_post;
+    wire signed [ARR_LEN*COLOR_BITS-1:0] kernel_taps;
 
-
-    // Interrupt: the latched IRQ flag from the slave (cleared by writing 1 to 0x30)
-    assign int_done = irq;
-
-// Instantiation of Axi Bus Interface S00_AXI
+    // Instantiation of Axi Bus Interface S00_AXI
     hip_transform_ctrl_slave_lite_v1_0_S00_AXI # (
         .C_S_AXI_DATA_WIDTH(C_S00_AXI_DATA_WIDTH),
         .C_S_AXI_ADDR_WIDTH(C_S00_AXI_ADDR_WIDTH)
@@ -205,7 +215,8 @@ module hip_transform_ctrl #
         .S_AXI_RRESP(s00_axi_rresp),
         .S_AXI_RVALID(s00_axi_rvalid),
         .S_AXI_RREADY(s00_axi_rready),
-        // ours: HIP user logic connections
+
+        // HIP user logic connections
         .core_busy(core_busy),
         .core_done(core_done),
         .core_error(core_error),
@@ -242,7 +253,7 @@ module hip_transform_ctrl #
         .w_count_bus(w_count_bus),
         .w_offset_bus(w_offset_bus),
         .w_slv_ready(w_slv_ready),
-        .w_data_valid(w_data_valid),   // ours: connected (template left it out)
+        .w_data_valid(w_data_valid),
         .w_done(w_done),
 
         // Read Interface
@@ -251,11 +262,14 @@ module hip_transform_ctrl #
         .r_count_bus(r_count_bus),
         .r_offset_bus(r_offset_bus),
         .r_slv_valid(r_slv_valid),
-        .r_data_ready(r_data_ready),   // ours: connected (template left it out)
+        .r_data_ready(r_data_ready),
         .r_done(r_done),
 
+        // AXI interface busy signal
+        .axi_busy(axi_busy),          // Gates the core reset
+
         .M_AXI_ACLK(axi_aclk),
-        .M_AXI_ARESETN(core_rst_n),   // ours: master follows the core reset so it restarts clean
+        .M_AXI_ARESETN(core_rst_n),   // Master follows the core reset so it restarts clean
         .M_AXI_AWID(m00_axi_awid),
         .M_AXI_AWADDR(m00_axi_awaddr),
         .M_AXI_AWLEN(m00_axi_awlen),
@@ -297,47 +311,57 @@ module hip_transform_ctrl #
         .M_AXI_RLAST(m00_axi_rlast),
         .M_AXI_RUSER(m00_axi_ruser),
         .M_AXI_RVALID(m00_axi_rvalid),
-        .M_AXI_RREADY(m00_axi_rready),
-        .axi_busy(axi_busy)           // ours: gates the core reset
+        .M_AXI_RREADY(m00_axi_rready)
     );
 
-    // ---------------- HIP glue (ours) ----------------
+    // ---------------- HIP Glue ----------------
 
     // Core status back to the slave
-    assign core_busy  = transform_busy;   // ours: BUSY bit comes from the controller
-    assign core_error = 1'b0;             // ours: no error source yet, always 0
+    assign core_busy  = transform_busy;   // BUSY bit comes from the controller
+    assign core_error = 1'b0;
 
-    // ours: SOFT_RESET is held pending and applied only when no AXI burst is outstanding
+    // SOFT_RESET is held pending and applied only when no AXI burst is outstanding
     always @(posedge axi_aclk) begin
         if (!axi_aresetn)         soft_pend <= 1'b0;
         else if (soft_reset)      soft_pend <= 1'b1;
         else if (!axi_busy)       soft_pend <= 1'b0;
     end
-    // ours: one-cycle core reset when a pending soft reset meets an idle AXI master
+
+    // One-cycle core reset when a pending soft reset meets an idle AXI master
     assign core_rst_n = axi_aresetn & ~(soft_pend & ~axi_busy);
 
+    // Interrupt: the latched IRQ flag from the slave (cleared by writing 1 to 0x30)
+    assign int_done = irq;
+
     // Settings from the slave into transform_ctrl
-    assign start_transform = start_pulse;                              // ours: START starts a transform
-    // ours: OPS bit 31 selects the custom pipeline; otherwise CTRL.ALGORITHM is the preset
+    assign start_transform = start_pulse;               // START starts a transform
+
+    // OPS bit 31 selects the custom pipeline; otherwise CTRL.ALGORITHM is the preset
     wire        pipe_custom = pipe_ops[31];
+
+    // Determine the spatial operation based on the custom pipeline or the algorithm setting
     wire [1:0]  spatial     = pipe_custom ? pipe_ops[3:2] :
                               (algorithm == 3'd3) ? 2'd1 :
-                              (algorithm == 3'd4) ? 2'd2 : 2'd0;   // ours: 0 none, 1 sobel, 2 convolution, 3 none
-    assign en_gs           = pipe_custom ? pipe_ops[0] : (algorithm == 3'd1) || (algorithm == 3'd2); // ours: greyscale before the spatial stage
-    assign en_thrs         = pipe_custom ? pipe_ops[1] : (algorithm == 3'd2);                       // ours: threshold before the spatial stage
-    assign image_width     = img_width[IMAGE_WIDTH_BITS-1:0];          // ours: low bits the controller uses
-    assign image_height    = img_height[IMAGE_HEIGHT_BITS-1:0];        // ours: low bits the controller uses
-    assign gs_scaling      = rgb[PL_DATA_WIDTH-1:0];                   // ours: RGB register as greyscale weights
-    assign thrs_setpoint   = threshold;                                // ours: THRESHOLD register
-    assign scaling_factor  = kernel_scale;    // ours: full 16-bit signed KSCALE, passed straight through
-    assign en_sobel        = (spatial == 2'd1);                        // ours: sobel select
-    assign en_conv         = (spatial == 2'd2);                        // ours: convolution select, excludes sobel
-    assign en_gs_post      = pipe_custom & pipe_ops[4];                // ours: custom only
-    assign en_thrs_post    = pipe_custom & pipe_ops[5];                // ours: custom only
-    assign kernel_taps     = kernel_flat[ARR_LEN*COLOR_BITS-1:0];      // ours: core uses taps 0..8 (row-major 3x3)
+                              (algorithm == 3'd4) ? 2'd2 : 2'd0;   // 0 none, 1 sobel, 2 convolution, 3 none
+
+    // Image and kernel settings to the core
+    assign image_width     = img_width[IMAGE_WIDTH_BITS-1:0];          // low bits the controller uses
+    assign image_height    = img_height[IMAGE_HEIGHT_BITS-1:0];        // low bits the controller uses
+    assign gs_scaling      = rgb[PL_DATA_WIDTH-1:0];                   // RGB register as greyscale weights
+    assign thrs_setpoint   = threshold;                                // THRESHOLD register
+    assign scaling_factor  = kernel_scale;                             // full 16-bit signed KSCALE, passed straight through
+    assign kernel_taps     = kernel_flat[ARR_LEN*COLOR_BITS-1:0];      // Core uses taps 0..8 (row-major 3x3)
+
+    // Enable signals for the various processing stages
+    assign en_gs           = pipe_custom ? pipe_ops[0] : (algorithm == 3'd1) || (algorithm == 3'd2); // Greyscale before the spatial stage
+    assign en_thrs         = pipe_custom ? pipe_ops[1] : (algorithm == 3'd2);                        // Threshold before the spatial stage
+    assign en_sobel        = (spatial == 2'd1);                        // Sobel select
+    assign en_conv         = (spatial == 2'd2);                        // Convolution select, excludes sobel
+    assign en_gs_post      = pipe_custom & pipe_ops[4];                // Greyscale after the spatial stage, custom only
+    assign en_thrs_post    = pipe_custom & pipe_ops[5];                // Threshold after the spatial stage, custom only
     // ---------------- end HIP glue ----------------
 
-    // ---------------- transform_ctrl (Puryfy's, not commented) ----------------
+    // ---------------- transform_ctrl ----------------
     transform_ctrl #(
         .AXI_DATA_WIDTH(C_M00_AXI_DATA_WIDTH),
         .AXI_BEATS(C_M00_AXI_BURST_LEN),
@@ -350,11 +374,13 @@ module hip_transform_ctrl #
         .MAX_IMAGE_HEIGHT(MAX_IMAGE_HEIGHT)
     ) tc_inst (
         .clk(axi_aclk),
-        .rst_n(core_rst_n),           // ours: SOFT_RESET reaches the core here
+        .rst_n(core_rst_n),           // SOFT_RESET reaches the core here
 
+        // Start signals from transform controller to AXI interface
         .start_w(start_w),
         .start_r(start_r),
 
+        // Write interface
         .w_data_bus(w_data_bus),
         .w_count_bus(w_count_bus),
         .w_offset_bus(w_offset_bus),
@@ -362,6 +388,7 @@ module hip_transform_ctrl #
         .w_data_valid(w_data_valid),
         .w_done(w_done),
 
+        // Read interface
         .r_data_bus(r_data_bus),
         .r_count_bus(r_count_bus),
         .r_offset_bus(r_offset_bus),
@@ -369,6 +396,7 @@ module hip_transform_ctrl #
         .r_data_ready(r_data_ready),
         .r_done(r_done),
 
+        // Control signals for the transform operation
         .start_transform(start_transform),
         .en_gs(en_gs),
         .en_thrs(en_thrs),
@@ -379,8 +407,11 @@ module hip_transform_ctrl #
         .transform_busy(transform_busy),
         .done_pulse(core_done),
 
+        // Configuration Signals for the transform operation
         .image_width(image_width),
         .image_height(image_height),
+
+        // Scaling factors for grayscale and threshold operations
         .gs_scaling(gs_scaling),
         .thrs_setpoint(thrs_setpoint),
 

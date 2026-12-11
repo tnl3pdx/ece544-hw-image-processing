@@ -1,3 +1,16 @@
+/**
+ * @file magnitude_unit.sv
+ * @brief Magnitude computation unit for HIP transform control.
+ * @author Truong Le
+ *
+ * @details
+ * This module computes the magnitude of the gradient using the Alpha-Max + Beta-Min approximation.
+ * It takes the Gx and Gy components as inputs and produces the magnitude as output.
+ *
+ * @note Assistance of AI tools from Anthropic Claude and OpenAI ChatGPT has been used in the development of this module.
+ *
+ */
+
 module magnitude_unit #(
     parameter  int COLOR_BITS = 8,
     localparam int GRAD_BITS  = COLOR_BITS + 3

@@ -20,6 +20,7 @@
 //
 // Presets (CTRL.ALGORITHM) map to pipelines; custom pipelines use the OPS register (0x34).
 // The post point stage works after every spatial stage, convolution included.
+// Created using AI tools from Anthropic Claude and OpenAI ChatGPT
 
 module hip_transform_ctrl_TB;
 
