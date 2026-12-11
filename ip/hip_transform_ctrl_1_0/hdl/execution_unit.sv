@@ -1,3 +1,17 @@
+/**
+ * @file execution_unit.sv
+ * @brief Execution Unit Module
+ * @author Truong Le
+ *
+ * @details
+ * This module implements the execution unit for the image processing pipeline.
+ * It handles either convolution or Sobel operations on the input image data.
+ * The module supports multiple lanes for parallel processing and manages
+ * sliding window operations for the input image.
+ *
+ * @note Assistance of AI tools from Anthropic Claude and OpenAI ChatGPT has been used in the development of this module.
+ */
+
 module execution_unit #(
     parameter int DATA_WIDTH = 24,
     parameter int COLOR_BITS = 8,
@@ -75,18 +89,15 @@ module execution_unit #(
     end
   end
 
-  //window_array[ch][tap] = data_in[ch*COLOR_BITS+:COLOR_BITS];
-
-
-  // Forward the resolution widths so the window's counters match the port widths
+  // Sliding Window Instantiation
   sliding_window_2d #(
       .DATA_WIDTH(DATA_WIDTH),
       .IMAGE_WIDTH_BITS(IMAGE_WIDTH_BITS),
       .IMAGE_HEIGHT_BITS(IMAGE_HEIGHT_BITS)
   ) sw_2d (
       // Clock and Reset
-      .clk,
-      .rst_n,
+      .clk  (clk),
+      .rst_n(rst_n),
       .stall(win_stall),
 
       // Data Signals
@@ -98,11 +109,10 @@ module execution_unit #(
       .image_height(image_height),
 
       // Status Signals
-      .data_in_valid,
+      .data_in_valid(data_in_valid),
       .window_valid (window_valid),
-      //
+
       // Used to check if sliding window can receive data without corruption
-      // An output
       .data_in_ready(data_in_ready),
       .data_in_space(window_space)
   );
@@ -145,6 +155,7 @@ module execution_unit #(
   logic [GRAD_BITS-1:0] sb_mag[NUM_CH];
   logic mag_valid[NUM_CH];
 
+  // Done and Valid Signals for Convolution and Sobel Lanes
   logic cc_lane_done, sb_lane_done;
   logic cc_pixel_valid, sb_pixel_valid, sb_mag_pixel_valid;
 
@@ -236,8 +247,10 @@ module execution_unit #(
     end
   endgenerate
 
+  // Magnitude Pixel Valid Signal
   assign sb_mag_pixel_valid = mag_valid[0] && mag_valid[1] && mag_valid[2];
 
+  // Ready Signal Connections for Convolution and Sobel Lanes
   // A lane is ready when all of its units are; the active mode selects which units matter
   always_comb begin
     for (int ln = 0; ln < NUM_LANES; ln++) begin
@@ -250,6 +263,7 @@ module execution_unit #(
     end
   end
 
+  // Lane Ready Mux: selects the ready signal based on the active mode
   // Passthrough never starts a lane, so it is always ready
   always_comb begin
     if (en_conv) lane_ready = cc_lane_ready;
@@ -257,6 +271,7 @@ module execution_unit #(
     else lane_ready = '1;
   end
 
+  // Ready Signal for Round-Robin Arbiter and Window Stall Logic
   assign rr_ready  = |(rr_sel & lane_ready);
   assign win_stall = stall || (window_q_valid && !rr_ready);
 
@@ -265,7 +280,10 @@ module execution_unit #(
     if (!rst_n) begin
       window_q_valid <= 1'b0;
     end else begin
+      // If a window is currently valid and a lane is ready, clear the window
+      // This ensures that the window is only held when necessary
       if (window_q_valid && rr_ready && !stall) window_q_valid <= 1'b0;
+      // If a new window is available and the window is not stalled, load it into the queue
       if (window_valid && !win_stall) begin
         window_q_valid <= 1'b1;
         window_q <= window;
@@ -273,18 +291,13 @@ module execution_unit #(
     end
   end
 
-  // synthesis translate_off
-  busy_start_holds_window :
-  assert property (@(posedge clk) disable iff (!rst_n) (((cc_start | sb_start) & ~lane_ready) != '0) |-> win_stall)
-  else $error("execution_unit: start to busy lane did not hold window");
-  // synthesis translate_on
-
   // Convolution Units Start Mux
   always_comb begin
     cc_start = '0;
     sb_start = '0;
 
     for (int mux_i = 0; mux_i < NUM_LANES; mux_i++) begin
+      // Determine which lane should start based on the round-robin selection and window validity
       if (en_conv) begin
         cc_start[mux_i] = rr_sel[mux_i] ? window_q_valid : 1'b0;
       end else if (en_sobel) begin
@@ -299,11 +312,14 @@ module execution_unit #(
     for (int ch = 0; ch < NUM_CH; ch++) begin
       cc_pix[ch] = '0;
     end
+    // Lane done signal for convolution lanes
     for (int ln = 0; ln < NUM_LANES; ln++) begin
       cc_lane_done = 1'b1;
+      // Check if all channels of the lane have valid convolution outputs
       for (int ch = 0; ch < NUM_CH; ch++) begin
         cc_lane_done &= cc_valid[ln][ch];
       end
+      // If any channel is not valid, the lane is not done
       if (cc_lane_done) begin
         cc_pixel_valid = 1'b1;
         for (int ch = 0; ch < NUM_CH; ch++) begin
@@ -313,6 +329,7 @@ module execution_unit #(
     end
   end
 
+  // Sobel Units Output Logic
   always_comb begin
     sb_pixel_valid = 1'b0;
     for (int ch = 0; ch < NUM_CH; ch++) begin
@@ -321,11 +338,14 @@ module execution_unit #(
     end
     for (int ln = 0; ln < NUM_LANES; ln++) begin
       sb_lane_done = 1'b1;
+      // Check if all channels of the lane have valid Sobel outputs
       for (int ch = 0; ch < NUM_CH; ch++) begin
         sb_lane_done &= sb_gx_valid[ln][ch] && sb_gy_valid[ln][ch];
       end
+      // If any channel is not valid, the lane is not done
       if (sb_lane_done) begin
         sb_pixel_valid = 1'b1;
+        // Select the Sobel magnitude output for the lane
         for (int ch = 0; ch < NUM_CH; ch++) begin
           sb_gx_sel[ch] = sb_gx_output[ln][ch];
           sb_gy_sel[ch] = sb_gy_output[ln][ch];
@@ -334,7 +354,7 @@ module execution_unit #(
     end
   end
 
-  // Valid Logic
+  // Output Valid Logic
   always_comb begin
     if (en_conv) begin
       data_out_valid = cc_pixel_valid;
@@ -360,5 +380,12 @@ module execution_unit #(
       end
     end
   end
+
+  // Assertion to check that a window is held when a lane is busy
+  // synthesis translate_off
+  busy_start_holds_window :
+  assert property (@(posedge clk) disable iff (!rst_n) (((cc_start | sb_start) & ~lane_ready) != '0) |-> win_stall)
+  else $error("execution_unit: start to busy lane did not hold window");
+  // synthesis translate_on
 
 endmodule

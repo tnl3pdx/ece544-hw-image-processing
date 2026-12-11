@@ -1,3 +1,15 @@
+/**
+ * @file convolution_unit.sv
+ * @brief Convolution Unit Module
+ * @author Waylon Cude
+ *
+ * @details
+ * This module implements the convolution unit for the image processing pipeline.
+ * It handles convolution operations using an input kernel and color array.
+ *
+ * @note Assistance of AI tools from Anthropic Claude and OpenAI ChatGPT has been used in the development of this module.
+ */
+
 module convolution_unit #(
     parameter int KERNEL_SIZE = 3,
     parameter int COLOR_BITS = 8,

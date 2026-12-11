@@ -1,3 +1,25 @@
+/**
+ * @file transform_ctrl.sv
+ * @brief Top-level module for HIP transform control.
+ * @author Truong Le
+ *
+ * @details
+ * This module implements the processing pipeline for the HIP transform control.
+ * It manages the flow of image data through various stages such as:
+ * greyscale conversion, thresholding, convolution, and Sobel filtering.
+ *
+ * The pipeline stages are as follows:
+ * 1. Pre Point Operations Module
+ *    - Handles initial processing such as greyscale conversion and thresholding.
+ * 2. Execution (Spatial Operations) Module
+ *    - Handles either convolution or Sobel filtering.
+ * 3. Post Point Operations Module
+ *    - Handles any additional point-wise operations after the spatial stage.
+ *
+ * @note This module has been modified using the assistance of AI tools from Anthropic Claude and OpenAI ChatGPT.
+ *
+ */
+
 module transform_ctrl #(
     parameter int AXI_DATA_WIDTH = 32,
     parameter int AXI_BEATS = 256,
@@ -106,6 +128,7 @@ module transform_ctrl #(
     if (out_burst_beats > out_beats_to_4k) out_burst_beats = out_beats_to_4k;
   end
 
+  // Registered copies of burst beats
   always_ff @(posedge clk) begin
     in_burst_q  <= in_burst_beats;
     out_burst_q <= out_burst_beats;
@@ -147,7 +170,6 @@ module transform_ctrl #(
 
   logic ff2pt_valid;
   logic eu2ff_valid;
-
 
   logic g_stall;
   logic pt_stall;
@@ -218,7 +240,7 @@ module transform_ctrl #(
   pt_op_transform #(
       .COLORS(COLORS),
       .COLOR_BITS(COLOR_BITS)
-  ) pt_op_inst (
+  ) pre_pt_op_inst (
       // Clock and Reset
       .clk  (clk),
       .rst_n(rst_n),
@@ -278,7 +300,7 @@ module transform_ctrl #(
   pt_op_transform #(
       .COLORS(COLORS),
       .COLOR_BITS(COLOR_BITS)
-  ) post_op_inst (
+  ) post_pt_op_inst (
       // Clock and Reset
       .clk  (clk),
       .rst_n(rst_n),

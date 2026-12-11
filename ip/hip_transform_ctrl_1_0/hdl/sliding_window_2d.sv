@@ -1,16 +1,24 @@
-// written by Waylon and Claude
-//
-// Sliding window with mirror-101 borders and KERNEL_SIZE+1 line buffers.
-//
-// Row r of the image lives in line buffer (r % NBUF). While row y is being
-// generated, rows y-CENTER..y+CENTER are read and the spare buffer receives
-// row y+CENTER+1, so input keeps flowing instead of being dropped.
-//
-// Input handshake: a pixel is accepted when data_in_valid && data_in_ready.
-// data_in_ready drops while stalled, and when every line the module could use
-// is already held. The producer must hold its pixel while data_in_ready is low.
-// A buffer is free exactly when it is not `full`: it is cleared once the row
-// that was using it is done.
+/**
+  * @file sliding_window_2d.sv
+  * @brief Sliding Window 2D Module
+  * @author Waylon Cude
+  *
+  * @details
+  * Sliding window with mirror-101 borders and KERNEL_SIZE+1 line buffers.
+  *
+  * Row r of the image lives in line buffer (r % NBUF). While row y is being
+  * generated, rows y-CENTER..y+CENTER are read and the spare buffer receives
+  * row y+CENTER+1, so input keeps flowing instead of being dropped.
+  *
+  * Input handshake: a pixel is accepted when data_in_valid && data_in_ready.
+  * data_in_ready drops while stalled, and when every line the module could use
+  * is already held. The producer must hold its pixel while data_in_ready is low.
+  * A buffer is free exactly when it is not `full`: it is cleared once the row
+  * that was using it is done.
+  *
+  * @note Assistance of AI tools from Anthropic Claude has been used in the development of this module.
+*/
+
 module sliding_window_2d #(
     parameter int DATA_WIDTH = 24,
     parameter int IMAGE_WIDTH_BITS = 11,

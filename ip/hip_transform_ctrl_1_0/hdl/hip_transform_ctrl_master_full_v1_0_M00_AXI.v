@@ -1,3 +1,16 @@
+/**
+ * @file hip_transform_ctrl_master_full_v1_0_M00_AXI.v
+ * @brief AXI master interface for HIP transform control.
+ * @author Original: Xilinx Inc. Modified by: Truong Le
+ *
+ * @details
+ * This module implements the AXI master interface for the HIP transform control,
+ * handling read and write transactions with burst support with the specified AXI slave.
+ * Data from and to the HIP transform module is transferred through this interface.
+ *
+ * @note Assistance of AI tools from Anthropic Claude, Microsoft AI, and OpenAI ChatGPT has been used in the development of this module.
+ *
+ */
 
 `timescale 1 ns / 1 ps
 
@@ -53,6 +66,9 @@
         output wire r_slv_valid, // Asserted when slave's RDATA is ready to be read
         input wire r_data_ready, // Asserted when read data is valid (Input FIFO is ready to accept read data)
         output wire r_done,  // Asserted when read burst has completed
+
+        // High while any AW/W/B/AR/R transaction is outstanding
+        output wire  axi_busy,
 
         // User ports ends
         // Do not modify the ports beyond this line
@@ -168,27 +184,19 @@
         input wire  M_AXI_RVALID,
         // Read ready. This signal indicates that the master can
         // accept the read data and response information.
-        output wire  M_AXI_RREADY,
-        // ours: high while any AW/W/B/AR/R transaction is outstanding
-        output wire  axi_busy
+        output wire  M_AXI_RREADY
     );
 
-
     // function called clogb2 that returns an integer which has the
-    //value of the ceiling of the log base 2
+    // value of the ceiling of the log base 2.
+    function integer clogb2 (input integer bit_depth);
+    begin
+      for(clogb2=0; bit_depth>0; clogb2=clogb2+1)
+        bit_depth = bit_depth >> 1;
+      end
+    endfunction
 
-      // function called clogb2 that returns an integer which has the
-      // value of the ceiling of the log base 2.
-      function integer clogb2 (input integer bit_depth);
-      begin
-        for(clogb2=0; bit_depth>0; clogb2=clogb2+1)
-          bit_depth = bit_depth >> 1;
-        end
-      endfunction
-
-    // Example State machine to initialize counter, initialize write transactions,
-    // initialize read transactions and comparison of read data with the
-    // written data words.
+    // State machine states for write and read transactions
     localparam [1:0]
     IDLE = 2'b00, // This state initiates AXI4Lite transaction
 
@@ -201,10 +209,12 @@
     RDATA = 2'b11; // This state initializes read data transactions
                     // once the data are read
 
+    // State registers for write and read state machines
     reg [1:0] state_write;
     reg [1:0] state_read;
 
-    // AXI4 signals
+    //AXI4 signals
+
     //AXI4 internal temp signals
     reg [C_M_AXI_ADDR_WIDTH-1 : 0]     axi_awaddr;
     reg      axi_awvalid;
@@ -214,19 +224,22 @@
     reg [C_M_AXI_ADDR_WIDTH-1 : 0]     axi_araddr;
     reg      axi_arvalid;
     reg      axi_rready;
+
     //write beat count in a burst
     reg [C_TRANSACTIONS_NUM-1: 0]     write_index;
+
     //read beat count in a burst
     reg [C_TRANSACTIONS_NUM-1: 0]     read_index;
+
     //Interface response error flags
     wire      write_resp_error;
     wire      read_resp_error;
 
     // User Signals
 
+    // User-defined counters and pending flags for write and read transactions
     reg [C_TRANSACTIONS_NUM-1:0] w_counter_target;
     reg [C_TRANSACTIONS_NUM-1:0] r_counter_target;
-
     reg w_pending, r_pending;
 
     // End of User Signals
@@ -237,62 +250,79 @@
     assign w_done = (M_AXI_BVALID && axi_bready);
     assign r_done = (M_AXI_RVALID && M_AXI_RREADY && M_AXI_RLAST);
 
+    // Assign ready/valid signals for the slave interface
     assign w_slv_ready = M_AXI_WREADY && M_AXI_WVALID;
     assign r_slv_valid = M_AXI_RVALID && M_AXI_RREADY;
 
+    // Assign read data bus for the slave interface
     assign r_data_bus = M_AXI_RDATA;
+
+    // Outstanding-transaction flag, used to decide when a core reset is safe
+    assign axi_busy = axi_awvalid | axi_wvalid | axi_bready | axi_arvalid | axi_rready;
 
     // End of User Connections
 
-    // I/O Connections assignments
+
+    //I/O Connections assignments
 
     //I/O Connections. Write Address (AW)
     assign M_AXI_AWID    = 'b0;
+
     //The AXI address is a concatenation of the target base address + active offset range
     assign M_AXI_AWADDR    = C_M_TARGET_SLAVE_BASE_ADDR + axi_awaddr;
+
     //Burst LENgth is number of transaction beats
     assign M_AXI_AWLEN    = w_counter_target;
+
     //Size should be C_M_AXI_DATA_WIDTH, in 2^SIZE bytes, otherwise narrow bursts are used
     assign M_AXI_AWSIZE    = clogb2((C_M_AXI_DATA_WIDTH/8)-1);
+
     //INCR burst type is usually used, except for keyhole bursts
     assign M_AXI_AWBURST    = 2'b01;
     assign M_AXI_AWLOCK    = 1'b0;
+
     //Update value to 4'b0011 if coherent accesses to be used via the Zynq ACP port. Not Allocated, Modifiable, not Bufferable. Not Bufferable since this example is meant to test memory, not intermediate cache.
     assign M_AXI_AWCACHE    = 4'b0010;
     assign M_AXI_AWPROT    = 3'h0;
     assign M_AXI_AWQOS    = 4'h0;
     assign M_AXI_AWUSER    = 'b1;
     assign M_AXI_AWVALID    = axi_awvalid;
+
     //Write Data(W)
     assign M_AXI_WDATA    = w_data_bus;
+
     //All bursts are complete and aligned in this example
     assign M_AXI_WSTRB    = {(C_M_AXI_DATA_WIDTH/8){1'b1}};
     assign M_AXI_WLAST    = axi_wlast;
     assign M_AXI_WUSER    = 'b0;
     assign M_AXI_WVALID    = axi_wvalid && w_data_valid; // Gate AXI write valid with external write valid signal
+
     //Write Response (B)
     assign M_AXI_BREADY    = axi_bready;
+
     //Read Address (AR)
     assign M_AXI_ARID    = 'b0;
     assign M_AXI_ARADDR    = C_M_TARGET_SLAVE_BASE_ADDR + axi_araddr;
+
     //Burst LENgth is number of transaction beats, minus 1
     assign M_AXI_ARLEN    = r_counter_target;
+
     //Size should be C_M_AXI_DATA_WIDTH, in 2^n bytes, otherwise narrow bursts are used
     assign M_AXI_ARSIZE    = clogb2((C_M_AXI_DATA_WIDTH/8)-1);
+
     //INCR burst type is usually used, except for keyhole bursts
     assign M_AXI_ARBURST    = 2'b01;
     assign M_AXI_ARLOCK    = 1'b0;
+
     //Update value to 4'b0011 if coherent accesses to be used via the Zynq ACP port. Not Allocated, Modifiable, not Bufferable. Not Bufferable since this example is meant to test memory, not intermediate cache.
     assign M_AXI_ARCACHE    = 4'b0010;
     assign M_AXI_ARPROT    = 3'h0;
     assign M_AXI_ARQOS    = 4'h0;
     assign M_AXI_ARUSER    = 'b1;
     assign M_AXI_ARVALID    = axi_arvalid;
+
     //Read and Read Response (R)
     assign M_AXI_RREADY    = axi_rready && r_data_ready; // Gate AXI read ready with external read ready signal
-
-    // ours: outstanding-transaction flag, used to decide when a core reset is safe
-    assign axi_busy = axi_awvalid | axi_wvalid | axi_bready | axi_arvalid | axi_rready;
 
   // -----------------------------------
   // AXI Write Controller State Machine
@@ -312,20 +342,21 @@
             w_counter_target <= 0;
            end
         else if (start_w) begin
+            // Transform Controller initiates a write transaction
+            // Reset related signals to initial state
             axi_awvalid <= 1'b0;
             axi_wvalid  <= 1'b0;
             axi_wlast   <= 1'b0;
             axi_bready  <= 1'b0;
             write_index <= 0;
             state_write <= IDLE;
-            w_pending <= 1'b1;
+            w_pending <= 1'b1;  // Set write pending flag
             w_counter_target <= w_count_bus;
       end else begin
             case (state_write)
               IDLE:
                 begin
-                // When w_pending is asserted, initiate
-                // a write transaction
+                // When w_pending is asserted, initiate a write transaction
                   if (w_pending) begin
                   axi_awvalid <= 1'b1;
                   axi_bready <= 1'b0;
@@ -344,8 +375,7 @@
     //Write Address Channel
     //--------------------
                 begin
-                // If slave is ready (via AWREADY) and master has asserted awvalid,
-                // start transaction
+                  // If slave is ready (via AWREADY) and master has asserted awvalid, start transaction
                   if (M_AXI_AWREADY && axi_awvalid)
                     begin
                       axi_awvalid <= 1'b0;
@@ -353,11 +383,12 @@
                       axi_wlast <= (w_counter_target == 0);
                       state_write <= WDATA;
                    end
-                 else
-                   begin
-                     if (axi_bready && M_AXI_BVALID) axi_bready <= 1'b0;
-                     state_write <= state_write;
-                   end
+                  else
+                  // Otherwise, wait for AWREADY
+                    begin
+                      if (axi_bready && M_AXI_BVALID) axi_bready <= 1'b0;
+                      state_write <= state_write;
+                    end
                 end
               WDATA:
     //--------------------
@@ -365,6 +396,7 @@
     //--------------------
                 begin
                   if (M_AXI_WREADY && axi_wlast && M_AXI_WVALID)
+                    // If this is the last data beat, prepare to receive write response
                     begin
                       axi_awvalid <= 1'b0;
                       axi_wvalid <= 1'b0;
@@ -373,6 +405,7 @@
                       state_write <= IDLE;
                     end
                   else if (M_AXI_WREADY && M_AXI_WVALID)
+                    // If slave is ready (via WREADY) and master has asserted wvalid, continue transaction
                     begin
                       if (write_index != w_counter_target)  write_index <= write_index + 1;
                       if (write_index == w_counter_target-1) axi_wlast <= 1;
@@ -383,60 +416,54 @@
          end
 
     //Flag any write response errors
-      assign write_resp_error = axi_bready & M_AXI_BVALID & M_AXI_BRESP[1];
+    assign write_resp_error = axi_bready & M_AXI_BVALID & M_AXI_BRESP[1];
 
   // -----------------------------------
-    // AXI Read Controller State Machine
+  // AXI Read Controller State Machine
   // -----------------------------------
   always @(posedge M_AXI_ACLK)
-       begin
-         if (M_AXI_ARESETN == 0)
-           begin
-             axi_arvalid <= 1'b0;
-             axi_rready <= 1'b0;
-             axi_araddr <= 0;
-             read_index <= 0;
-             state_read <= IDLE;
-           r_pending <= 1'b0;
-           r_counter_target <= 0;
-           end
-         else if (start_r) begin
-        axi_arvalid <= 1'b0;
-        axi_rready <= 1'b0;
-        read_index <= 0;
-        state_read <= IDLE;
-        r_pending <= 1'b1;
-        r_counter_target <= r_count_bus;
-       end else begin
+      begin
+        if (M_AXI_ARESETN == 0)
+          begin
+            axi_arvalid <= 1'b0;
+            axi_rready <= 1'b0;
+            axi_araddr <= 0;
+            read_index <= 0;
+            state_read <= IDLE;
+            r_pending <= 1'b0;
+            r_counter_target <= 0;
+          end
+          else if (start_r) begin
+            // Initialize read transaction parameters when start_r is asserted
+            axi_arvalid <= 1'b0;
+            axi_rready <= 1'b0;
+            read_index <= 0;
+            state_read <= IDLE;
+            r_pending <= 1'b1;  // Assert pending read flag
+            r_counter_target <= r_count_bus;
+          end else begin
             case(state_read)
               IDLE:
                 begin
-                 if (r_pending)
-                   begin
-                     axi_arvalid <= 1;
-                     state_read <= RADDR;
-                   axi_araddr <= r_offset_bus;
-                   r_pending <= 1'b0;
-                   end
-                 else
-                   begin
-                     state_read <= state_read;
-                   end
+                  if (r_pending)
+                   // If a read is pending, initiate the read address phase
+                    begin
+                      axi_arvalid <= 1;
+                      state_read <= RADDR;
+                      axi_araddr <= r_offset_bus;
+                      r_pending <= 1'b0;
+                    end
+                  else
+                    begin
+                      state_read <= state_read;
+                    end
                 end
               RADDR:
-
-
     //----------------------------
     //Read Address Channel
     //----------------------------
-
-    //The Read Address Channel (AW) provides a similar function to the
-    //Write Address channel- to provide the tranfer qualifiers for the burst.
-
-    //In this example, the read address increments in the same
-    //manner as the write address channel.
-
                 begin
+                  // If ARVALID is asserted and ARREADY is high, the read address handshake is complete
                   if(axi_arvalid && M_AXI_ARREADY)
                     begin
                       axi_arvalid <= 0;
@@ -446,34 +473,28 @@
                   else state_read <= state_read;
                 end
               RDATA:
-
-
     //--------------------------------
     //Read Data (and Response) Channel
     //--------------------------------
-
                 begin
                   if (M_AXI_RVALID && M_AXI_RREADY && M_AXI_RLAST)
+                    // If RVALID, RREADY, and RLAST are asserted, the read transaction is complete
                     begin
                       state_read <= IDLE;
                       axi_arvalid <= 0;
                       axi_rready <= 0;
-                    read_index <= 0;
+                      read_index <= 0;
                     end
-                   else if (M_AXI_RVALID && M_AXI_RREADY && (read_index != r_counter_target))
-                  begin
-                    read_index <= read_index + 1;
-                  end
+                  else if (M_AXI_RVALID && M_AXI_RREADY && (read_index != r_counter_target))
+                    // If RVALID and RREADY are asserted but this is not the last read, increment the read index
+                    begin
+                      read_index <= read_index + 1;
+                    end
                 end
             endcase
          end
        end
 
   //Flag any read response errors
-     assign read_resp_error = axi_rready & M_AXI_RVALID & M_AXI_RRESP[1];
-
-    // Add user logic here
-
-    // User logic ends
-
-    endmodule
+  assign read_resp_error = axi_rready & M_AXI_RVALID & M_AXI_RRESP[1];
+endmodule
