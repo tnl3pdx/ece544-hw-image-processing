@@ -1,6 +1,9 @@
 /**
  * @file    MBWB_HIP.c
  * @brief   Driver implementation for the HIP control registers.
+ * @author  Sajida Sayyad
+ *
+ * @note Assistance of AI tools from Anthropic Claude and OpenAI ChatGPT has been used in the development of this module.
  */
 
 #include "MBWB_HIP.h"

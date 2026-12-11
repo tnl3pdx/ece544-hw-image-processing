@@ -1,10 +1,15 @@
-"""themes.py: selectable looks for transform_gui.py (Aero, Light, Dark, Matrix)
-
+"""
+@file themes.py
+@brief Selectable looks for transform_gui.py (Aero, Light, Dark, Matrix)
+@author Waylon Cude
+@details
 Ordinary Tk widgets are opaque rectangles, so the whole interface is drawn
 on one canvas instead: a background image with the glass panels baked into
 it, and canvas-item widgets (buttons, checkboxes, a slider) built from
 images with real transparency. A Theme holds every colour and the function
 that paints the backdrop; the widgets and drawing code are shared.
+
+@note Assistance of AI tools from Anthropic Claude has been used in the development of this script.
 """
 import math
 import random

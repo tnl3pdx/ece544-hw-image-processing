@@ -1,6 +1,8 @@
 """
-uart_test.py - ECE 544 UART protocol test for hip_app
-
+@file uart_test.py
+@brief ECE 544 UART protocol test for hip_app
+@author Waylon Cude
+@details
 Sends framed COMMAND and DATA packets to the Nexys A7 and checks the
 RESPONSE / DATA frames that come back. DATA and FRAME_READ requests are
 pipelined; --window 1 gives stop-and-wait.
@@ -14,6 +16,8 @@ Run from the sw\\tools folder:
     python uart_test.py --only sobel --window 1
     python uart_test.py --mode bench --res 640x480 --repeat 3
     python uart_test.py --port /dev/ttyUSB1 --baud 921600
+
+@note Assistance of AI tools from Anthropic Claude has been used in the development of this script.
 """
 
 import argparse

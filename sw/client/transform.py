@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""transform.py: Image transformations on an FPGA
+"""
+@file transform.py
+@brief Image transformations on an FPGA
+@author [name]
+@details
+Command-line front end that sends an image to the FPGA over UART, runs the
+requested transform and writes the result back to an image file.
+
+@note Assistance of AI tools from Anthropic Claude has been used in the development of this script.
 
 Usage:
   transform.py sobel <image> [options]
