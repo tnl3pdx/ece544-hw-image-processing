@@ -1,7 +1,12 @@
-/* =============================================================================
- *  hip_app.h  -  ECE 544 Hardware Image Processor: UART / FreeRTOS application
- * =============================================================================
+/**
+ * @file hip_app.h
+ * @brief ECE 544 Hardware Image Processor: UART / FreeRTOS application.
  *
+ * @author Sajida Sayyad
+ *
+ * @note Assistance of AI tools from Anthropic Claude and OpenAI ChatGPT has been used in the development of this module.
+ *
+ * @details
  *  SOURCE FILES
  *  ------------
  *    hip_app.c        main(), global objects
@@ -101,7 +106,6 @@
  *    xHwMutex serialises HIP register writes, DMA transfers and frame state.
  *    Lock order: take xSettingsMutex, release it, then take xHwMutex.
  *    Never hold both at once.
- * =============================================================================
  */
 
 #ifndef HIP_APP_H

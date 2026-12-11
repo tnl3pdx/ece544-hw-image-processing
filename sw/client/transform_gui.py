@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""transform_gui.py: GUI front end for transform.py
-
+"""
+@file transform_gui.py
+@brief GUI front end for transform.py
+@author Waylon Cude
+@details
 Pick an input image, tick any point operations to run before or after the
 transform, then press a transform button. The image is sent to the FPGA, processed, read back and shown
 next to the input. The Theme button switches between the looks in
@@ -9,6 +12,8 @@ themes.py; the choice is remembered between runs.
 Needs Tkinter, Pillow and pyserial. Run it from the sw/client folder so it can
 import transform.py and themes.py:
     python transform_gui.py
+
+@note Assistance of AI tools from Anthropic Claude has been used in the development of this script.
 """
 import json
 import queue

@@ -1,9 +1,14 @@
-/* =============================================================================
- *  hip_rx_task.c  -  UART receive path: ISR, frame parser, RX task
- * =============================================================================
- *  The UART RX interrupt moves bytes into xRxStream. vRxTask parses them into
- *  frames and routes each complete frame to the command or data queue.
- * =============================================================================
+/**
+ * @file hip_rx_task.c
+ * @brief UART receive path: ISR, frame parser, RX task.
+ *
+ * @author Sajida Sayyad
+ *
+ * @details
+ * The UART RX interrupt moves bytes into xRxStream. vRxTask parses them into
+ * frames and routes each complete frame to the command or data queue.
+ *
+ * @note Assistance of AI tools from Anthropic Claude and OpenAI ChatGPT has been used in the development of this module.
  */
 
 #include "hip_app.h"
@@ -22,6 +27,8 @@ static void uart_rx_isr(void *ref)
     uint8_t    b;
 
     (void)ref;
+
+    // Continuously read bytes from the UART RX FIFO and push them into the stream buffer
     while (!XUartLite_IsReceiveEmpty(UART_BASEADDR)) {
         b = XUartLite_RecvByte(UART_BASEADDR);
         if (xStreamBufferSendFromISR(xRxStream, &b, 1u, &woken) != 1u) {
@@ -44,26 +51,31 @@ static void uart_rx_isr(void *ref)
  */
 static int parser_feed(parser_t *p, uint8_t b)
 {
+    // Parser state machine: handle each byte according to the current state
     switch (p->state) {
 
+    // PS_SYNC: waiting for the frame sync byte (0xA5)
     case PS_SYNC:
         if (b == FRAME_SYNC) {
             p->state = PS_TYPE;
         }
         break;
 
+    // PS_TYPE: received the frame type byte
     case PS_TYPE:
         p->type  = b;
         p->calc  = b;
         p->state = PS_LEN_LO;
         break;
 
+    // PS_LEN_LO: received the low byte of the payload length
     case PS_LEN_LO:
         p->len_lo = b;
         p->calc  ^= b;
         p->state  = PS_LEN_HI;
         break;
 
+    // PS_LEN_HI: received the high byte of the payload length
     case PS_LEN_HI:
         p->calc ^= b;
         p->len = (uint16_t)(p->len_lo | ((uint16_t)b << 8));
@@ -75,6 +87,7 @@ static int parser_feed(parser_t *p, uint8_t b)
         p->state = (p->len == 0u) ? PS_CHECKSUM : PS_PAYLOAD;
         break;
 
+    // PS_PAYLOAD: receiving payload bytes
     case PS_PAYLOAD:
         p->frame.data[p->idx++] = b;
         p->calc ^= b;
@@ -83,6 +96,7 @@ static int parser_feed(parser_t *p, uint8_t b)
         }
         break;
 
+    // PS_CHECKSUM: received the checksum byte, validate the frame
     case PS_CHECKSUM:
         p->state = PS_SYNC;
         if (b == p->calc) {
@@ -106,12 +120,14 @@ static void route_frame(const frame_t *f)
 {
     BaseType_t sent = pdFAIL;
 
+    // Route the frame to the appropriate queue based on its type
     if (f->type == FRAME_CMD) {
         sent = xQueueSend(xCmdQueue, f, 0);
     } else if (f->type == FRAME_DATA) {
         sent = xQueueSend(xDataQueue, f, 0);
     }
 
+    // If the frame was not sent to any queue, count it as a dropped frame
     if (sent != pdPASS) {
         ulDroppedFrames++;
     }
@@ -121,18 +137,19 @@ static void route_frame(const frame_t *f)
 /*  Tasks                                                                     */
 /* -------------------------------------------------------------------------- */
 
-/* Under SDT the FreeRTOS port owns the AXI INTC, so ISRs are installed through its API. */
 static void setup_interrupts(void)
 {
     BaseType_t rc;
 
 #if HIP_DONE_IRQ
+    // Install and enable the HIP_DONE interrupt handler if configured
     rc = xPortInstallInterruptHandler(HIP_DONE_INTR_ID,
                                       (XInterruptHandler)hip_done_isr, NULL);
     configASSERT(rc == pdPASS);
     vPortEnableInterrupt(HIP_DONE_INTR_ID);
 #endif
 
+    // Install and enable the UART RX interrupt handler
     rc = xPortInstallInterruptHandler(UART_INTR_ID,
                                       (XInterruptHandler)uart_rx_isr, NULL);
     configASSERT(rc == pdPASS);
@@ -155,6 +172,7 @@ void vRxTask(void *pvParameters)
     (void)pvParameters;
     xParser.state = PS_SYNC;
 
+    // Main loop: receive bytes from the UART RX stream and feed them into the parser
     for (;;) {
         if (xStreamBufferReceive(xRxStream, &b, 1u, portMAX_DELAY) == 1u) {
             if (parser_feed(&xParser, b)) {

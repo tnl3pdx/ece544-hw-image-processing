@@ -1,9 +1,14 @@
-/* =============================================================================
- *  hip_app.c  -  Global objects and application entry point
- * =============================================================================
- *  Defines the shared objects declared in hip_app.h, then creates the queues,
- *  mutexes and tasks, and starts the FreeRTOS scheduler.
- * =============================================================================
+/**
+ * @file hip_app.c
+ * @brief Global objects and application entry point.
+ *
+ * @author Sajida Sayyad
+ *
+ * @details
+ * Defines the shared objects declared in hip_app.h, then creates the queues,
+ * mutexes and tasks, and starts the FreeRTOS scheduler.
+ *
+ * @note Assistance of AI tools from Anthropic Claude and OpenAI ChatGPT has been used in the development of this module.
  */
 
 #include "hip_app.h"

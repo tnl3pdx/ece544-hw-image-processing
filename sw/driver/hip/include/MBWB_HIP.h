@@ -1,8 +1,12 @@
 /**
  * @file    MBWB_HIP.h
  * @brief   Driver API for the Hardware Image Processor (HIP) control registers.
+ * @author  Sajida Sayyad
  *
+ * @details
  * Register offsets must match hip_transform_ctrl_slave_lite_v1_0_S00_AXI.v.
+ *
+ * @note Assistance of AI tools from Anthropic Claude and OpenAI ChatGPT has been used in the development of this module.
  */
 
 #ifndef MBWB_HIP_H
