@@ -109,7 +109,7 @@ static int hip_dma_wait(int direction)
 {
     uint32_t t;
 
-    // Set up a simple transfer for the S2MM channel to write the pixel data to DDR
+    // Poll both directions until the requested channel is no longer busy
     for (t = 0; t < DMA_TIMEOUT_LOOPS; t++) {
         if (!XAxiDma_Busy(&xDma, direction)) {
             return XST_SUCCESS;
@@ -163,7 +163,7 @@ int hip_store_pixels(uint32_t pixel_index, const uint8_t *rgb, uint16_t npix)
  * READ: read npix result pixels from DDR at HIP_DST_OFFSET + 4 * pixel_index
  * and unpack them to RGB bytes. Caller must hold xHwMutex.
  *   1. arm MM2S (DMA reads from DDR into the HIP)
- *   2. pull one 32-bit word per pixel over FSL, TLAST on the last
+ *   2. pull one 32-bit word per pixel over FSL
  *   3. wait for MM2S to finish
  * Each word is R | G << 8 | B << 16.
  */
@@ -184,7 +184,7 @@ int hip_read_pixels(uint32_t pixel_index, uint8_t *rgb, uint16_t npix)
         return XST_FAILURE;
     }
 
-    // Pull each pixel over FSL, marking the last one with TLAST
+    // Pull each pixel over FSL and unpack it
     for (i = 0u; i < (uint32_t)npix; i++) {
         getfsl(w, HIP_FSL_ID);
         rgb[3u * i]      = (uint8_t)(w);
