@@ -42,13 +42,13 @@ static void settings_snapshot(hip_settings_t *snap)
 /*  Frame commands                                                            */
 /* -------------------------------------------------------------------------- */
 
-/* SET_SIZE: args are W lo, W hi, H lo, H hi. Any change drops the frame in progress. */
+/* SET_SIZE: args are W lo, W hi, H lo, H hi. Every valid SET_SIZE drops the frame in progress. */
 static uint8_t cmd_set_size(const uint8_t *a)
 {
     uint16_t w = (uint16_t)(a[0] | ((uint16_t)a[1] << 8));
     uint16_t h = (uint16_t)(a[2] | ((uint16_t)a[3] << 8));
 
-    // Drop the frame in progress if the size is changing
+    // Reject zero or out-of-range sizes
     if (w == 0u || w > IMG_MAX_WIDTH || h == 0u || h > IMG_MAX_HEIGHT) {
         return ST_BAD_ARG;
     }
